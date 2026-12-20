@@ -57,7 +57,7 @@ final class ScreenshotTests: XCTestCase {
 
         // Relaunch before capturing anything.
         //
-        // Launch fetches the snapshot, the trends and the model status before
+        // Launch fetches the home screen, the snapshot, the catalog and the model status before
         // this test has signed in, so those first requests go out with whatever
         // stale token was in the Keychain and come back 401. The screens keep
         // that error line — correctly, it was true when it happened — and it is
@@ -70,7 +70,7 @@ final class ScreenshotTests: XCTestCase {
 
         // Four tabs now, not five: Metrics, Server and Settings were all
         // "is the machine working" and live under Data.
-        for tab in ["Today", "Insights", "Trends"] {
+        for tab in ["Today", "Insights", "Browse"] {
             show(tab)
             capture(tab)
         }
@@ -165,22 +165,21 @@ final class ScreenshotTests: XCTestCase {
     }
 
 
-    /// Lays out the Steady chips, which sit below the fold.
+    /// Lays out the Today sections below the fold — the vitals grid, workouts
+    /// and sleep, with their Swift Charts sparklines.
     ///
-    /// `LazyVStack` does not lay out what is off screen, so nothing had ever
-    /// exercised `FlowRow` — the one custom `Layout` in the app, and the only
-    /// place that can report a size back to SwiftUI rather than just consuming
-    /// one. It used to return `.infinity` for its own width under an unbounded
-    /// proposal, which is how a layout loop that paints nothing starts.
-    func testSteadyChipsLayOutAndTheAppSurvivesIt() throws {
+    /// `LazyVStack` does not lay out what is off screen, so nothing else
+    /// exercises those cards. Then checks the app is still responsive.
+    func testTodaySectionsLayOutAndTheAppSurvivesIt() throws {
         show("Today")
         for _ in 0..<4 { app.swipeUp() }
-        XCTAssertTrue(app.staticTexts["STEADY"].waitForExistence(timeout: 10), "no Steady section")
-        capture("Steady")
+        let below = ["Workouts", "Sleep", "Body", "Heart"].map { app.staticTexts[$0].firstMatch }
+        XCTAssertTrue(below.contains { $0.waitForExistence(timeout: 10) }, "no section below the fold")
+        capture("TodayBelowFold")
         // Still alive after laying it out?
-        show("Trends")
-        XCTAssertTrue(app.staticTexts["Trends"].waitForExistence(timeout: 15),
-                      "the app stopped responding after laying out Steady")
+        show("Browse")
+        XCTAssertTrue(app.staticTexts["Browse"].waitForExistence(timeout: 15),
+                      "the app stopped responding after laying out Today")
     }
 
     // MARK: - Steps

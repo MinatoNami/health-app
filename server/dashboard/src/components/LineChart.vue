@@ -9,7 +9,7 @@
  * The container height includes the x-axis band, so the axis is never cropped
  * into a nested scrollbar.
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { tickLabel } from '../format.js'
 
 const props = defineProps({
@@ -19,7 +19,20 @@ const props = defineProps({
 })
 
 const PAD = { top: 16, right: 52, bottom: 26, left: 46 }
-const W = 640
+/* The drawing is as wide as the space it is given, measured rather than
+ * assumed. A fixed 640 scaled into a 340px card shrank everything with it —
+ * 10px axis labels drawn at 5px, and the plot letterboxed in its own frame. */
+const W = ref(640)
+const frame = ref(null)
+let observer = null
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => {
+    const width = Math.round(entry.contentRect.width)
+    if (width > 0) W.value = width
+  })
+  if (frame.value) observer.observe(frame.value)
+})
+onBeforeUnmount(() => observer?.disconnect())
 
 const hover = ref(null)
 const svg = ref(null)
@@ -41,7 +54,7 @@ const scale = computed(() => {
   const pad = (max - min) * 0.12
   min = Math.max(0, min - pad)
   max = max + pad
-  const plotW = W - PAD.left - PAD.right
+  const plotW = W.value - PAD.left - PAD.right
   const plotH = props.height - PAD.top - PAD.bottom
   const n = clean.value.length
   // Positioned by date, not by index. Index spacing is categorical: a metric
@@ -193,7 +206,7 @@ function shortDate(iso) {
 function onMove(event) {
   if (!scale.value || !clean.value.length || !svg.value) return
   const rect = svg.value.getBoundingClientRect()
-  const x = ((event.clientX - rect.left) / rect.width) * W
+  const x = ((event.clientX - rect.left) / rect.width) * W.value
   let best = 0
   let bestDist = Infinity
   clean.value.forEach((_, i) => {
@@ -205,7 +218,7 @@ function onMove(event) {
 </script>
 
 <template>
-  <div class="chart">
+  <div ref="frame" class="chart">
     <svg
       v-if="scale"
       ref="svg"

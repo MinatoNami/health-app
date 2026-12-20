@@ -1,12 +1,13 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { api, SIGNED_OUT_EVENT } from './api.js'
-import OverviewView from './views/OverviewView.vue'
-import ExploreView from './views/ExploreView.vue'
+import TodayView from './views/TodayView.vue'
+import BrowseView from './views/BrowseView.vue'
 import ExportView from './views/ExportView.vue'
 import InsightsView from './views/InsightsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import FilterBar from './components/FilterBar.vue'
+import Icon from './components/Icon.vue'
 
 const user = ref(null)
 const checking = ref(true)
@@ -15,10 +16,25 @@ const password = ref('')
 const loginError = ref('')
 const signingIn = ref(false)
 
-const tab = ref('overview')
-const overview = ref(null)
-const refreshing = ref(false)
+/* Four places, named for what a person does there: see today, look something
+ * up, ask a question, change a setting. Export used to be a tab of its own;
+ * it is plumbing, and lives under Settings with the rest of it. */
+const TABS = [
+  { key: 'today', label: 'Today', icon: 'today' },
+  { key: 'browse', label: 'Browse', icon: 'browse' },
+  { key: 'ask', label: 'Ask', icon: 'ask' },
+  { key: 'settings', label: 'Settings', icon: 'settings' },
+]
+const tab = ref('today')
+/* Where Today asked Browse to land — an area, a metric, or both. */
+const browseTarget = ref(null)
 const error = ref('')
+
+function openMetric(target) {
+  browseTarget.value = { ...target }
+  tab.value = 'browse'
+  window.scrollTo({ top: 0 })
+}
 
 const preset = ref(30)
 
@@ -49,33 +65,12 @@ function applyPreset(days) {
   range.value = { from: isoDaysAgo(days), to: localIsoDate(new Date()) }
 }
 
-// Only the newest request may write: flipping presets quickly can land an
-// older range's response last, and the chips then show one range's figures
-// under another's label.
-let overviewSeq = 0
-
-async function loadOverview() {
-  const seq = ++overviewSeq
-  refreshing.value = true
-  error.value = ''
-  try {
-    const result = await api.overview({ from: range.value.from, to: range.value.to })
-    if (seq === overviewSeq) overview.value = result
-  } catch (e) {
-    if (e.unauthorized) user.value = null
-    else if (seq === overviewSeq) error.value = e.message
-  } finally {
-    if (seq === overviewSeq) refreshing.value = false
-  }
-}
-
 async function signIn() {
   signingIn.value = true
   loginError.value = ''
   try {
     user.value = await api.login(username.value, password.value)
     password.value = ''
-    await loadOverview()
   } catch (e) {
     loginError.value = e.unauthorized ? 'Invalid username or password' : e.message
   } finally {
@@ -86,11 +81,7 @@ async function signIn() {
 async function signOut() {
   try { await api.logout() } catch { /* signing out locally regardless */ }
   user.value = null
-  overview.value = null
 }
-
-watch(range, () => { if (user.value && tab.value === 'overview') loadOverview() }, { deep: true })
-watch(tab, (value) => { if (value === 'overview' && user.value && !overview.value) loadOverview() })
 
 onMounted(async () => {
   // Only Overview used to notice an expired session; every other view showed
@@ -98,10 +89,7 @@ onMounted(async () => {
   window.addEventListener(SIGNED_OUT_EVENT, () => { user.value = null })
   try {
     const me = await api.me()
-    if (me.authenticated) {
-      user.value = me
-      await loadOverview()
-    }
+    if (me.authenticated) user.value = me
   } catch { /* not signed in */ } finally {
     checking.value = false
   }
@@ -114,7 +102,7 @@ onMounted(async () => {
   <div v-else-if="!user" class="login-wrap">
     <div class="login">
       <div class="card">
-        <h1>Health Dashboard</h1>
+        <h1>Health</h1>
         <p class="card-sub">Sign in with your server account.</p>
         <form @submit.prevent="signIn">
           <label class="field">
@@ -134,48 +122,45 @@ onMounted(async () => {
     </div>
   </div>
 
-  <div v-else class="app">
+  <div v-else class="app" :class="{ wide: tab === 'ask' }">
     <header class="topbar">
-      <h1>Health Dashboard</h1>
-      <nav class="nav">
-        <button :class="{ active: tab === 'overview' }" @click="tab = 'overview'">Overview</button>
-        <button :class="{ active: tab === 'insights' }" @click="tab = 'insights'">Insights</button>
-        <button :class="{ active: tab === 'explore' }" @click="tab = 'explore'">Explore</button>
-        <button :class="{ active: tab === 'export' }" @click="tab = 'export'">Export</button>
-        <button :class="{ active: tab === 'settings' }" @click="tab = 'settings'">Settings</button>
+      <h1>Health</h1>
+      <!-- One set of tabs, placed twice by CSS: along the top on a wide
+           screen, fixed to the bottom on a phone, where a thumb reaches. -->
+      <nav class="nav" aria-label="Main">
+        <button
+          v-for="t in TABS" :key="t.key"
+          :class="{ active: tab === t.key }" :aria-current="tab === t.key ? 'page' : undefined"
+          @click="tab = t.key"
+        >
+          <Icon :name="t.icon" :size="20" />
+          <span>{{ t.label }}</span>
+        </button>
       </nav>
       <span class="spacer" />
-      <span class="muted">{{ user.username }}</span>
+      <span class="muted who">{{ user.username }}</span>
       <button class="linkbtn" @click="signOut">Sign out</button>
     </header>
 
-    <!-- One filter row, above everything it scopes — but no longer always at
-         the top of the page. Explore and Export are range-scoped end to end, so
-         it leads there. Overview is not: its first section reads from the
-         snapshot, whose windows are fixed at 7 days against the preceding 28,
-         so the row is handed to that view to place below them. Insights has no
-         range at all, for the same reason.
-
-         The state stays here. Only the position moved. -->
-    <FilterBar
-      v-if="['explore', 'export'].includes(tab)"
-      :preset="preset" :range="range"
-      @preset="applyPreset" @range="range = $event"
-    />
-
     <p v-if="error" class="error">{{ error }}</p>
 
-    <OverviewView v-if="tab === 'overview'" :data="overview" :refreshing="refreshing">
+    <TodayView
+      v-if="tab === 'today'" :user="user"
+      @open="openMetric" @ask="tab = 'ask'" @goals="tab = 'settings'"
+    />
+    <BrowseView v-else-if="tab === 'browse'" :range="range" :target="browseTarget">
       <template #filters>
-        <FilterBar
-          :preset="preset" :range="range" scope="scopes the charts below"
-          @preset="applyPreset" @range="range = $event"
-        />
+        <FilterBar :preset="preset" :range="range" @preset="applyPreset" @range="range = $event" />
       </template>
-    </OverviewView>
-    <InsightsView v-else-if="tab === 'insights'" />
-    <SettingsView v-else-if="tab === 'settings'" />
-    <ExploreView v-else-if="tab === 'explore'" :range="range" />
-    <ExportView v-else :range="range" />
+    </BrowseView>
+    <InsightsView v-else-if="tab === 'ask'" />
+    <template v-else>
+      <SettingsView />
+      <!-- Downloading your records is a setting-shaped task: done rarely, and
+           by someone who came looking for it. -->
+      <h2 class="section-title">Download your data</h2>
+      <FilterBar :preset="preset" :range="range" @preset="applyPreset" @range="range = $event" />
+      <ExportView :range="range" />
+    </template>
   </div>
 </template>

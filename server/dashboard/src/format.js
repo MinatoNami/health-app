@@ -96,3 +96,51 @@ export function tickLabel(value, step) {
     maximumFractionDigits: decimals,
   })
 }
+
+/* A number as it is printed on a card: grouped, with only the decimals the
+ * metric is measured to. */
+export function num(value, decimals = 0) {
+  if (value == null) return '—'
+  return Number(value).toLocaleString(undefined, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })
+}
+
+/* When a reading is from, the way a person says it. A date is only spelled out
+ * once "yesterday" stops being true. */
+export function dayLabel(iso, inline = false) {
+  if (!iso) return ''
+  const day = new Date(iso.slice(0, 10) + 'T12:00:00')
+  const now = new Date(localToday() + 'T12:00:00')
+  const ago = Math.round((now - day) / 86_400_000)
+  // Mid-sentence, only the relative words drop their capital; a month keeps it.
+  if (ago === 0) return inline ? 'today' : 'Today'
+  if (ago === 1) return inline ? 'yesterday' : 'Yesterday'
+  if (ago < 7) return day.toLocaleDateString(undefined, { weekday: 'long' })
+  return day.toLocaleDateString(undefined, {
+    day: 'numeric', month: 'short',
+    ...(day.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+  })
+}
+
+/* Minutes as a duration: "45 min", "1h 20m". */
+export function duration(minutes) {
+  if (minutes == null) return '—'
+  const m = Math.round(minutes)
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+}
+
+/* One colour and one glyph per area of health, so an area is recognisable
+ * before its heading is read. Marks only — never text. */
+export const AREAS = {
+  activity: { label: 'Activity', color: 'var(--area-activity)', icon: 'activity' },
+  heart: { label: 'Heart', color: 'var(--area-heart)', icon: 'heart' },
+  sleep: { label: 'Sleep', color: 'var(--area-sleep)', icon: 'sleep' },
+  body: { label: 'Body', color: 'var(--area-body)', icon: 'body' },
+  workouts: { label: 'Workouts', color: 'var(--area-workouts)', icon: 'workouts' },
+  mobility: { label: 'Mobility', color: 'var(--area-mobility)', icon: 'mobility' },
+  hearing: { label: 'Hearing', color: 'var(--area-hearing)', icon: 'hearing' },
+  nutrition: { label: 'Nutrition', color: 'var(--area-nutrition)', icon: 'nutrition' },
+  other: { label: 'Other', color: 'var(--text-muted)', icon: 'other' },
+}

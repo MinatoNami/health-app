@@ -6,7 +6,7 @@
  * surface colour between adjacent bars — the gap does the separating, never a
  * stroke drawn around the bar.
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { tickLabel } from '../format.js'
 
 const props = defineProps({
@@ -16,7 +16,20 @@ const props = defineProps({
 })
 
 const PAD = { top: 18, right: 14, bottom: 26, left: 46 }
-const W = 640
+/* The drawing is as wide as the space it is given, measured rather than
+ * assumed. A fixed 640 scaled into a 340px card shrank everything with it —
+ * 10px axis labels drawn at 5px, and the plot letterboxed in its own frame. */
+const W = ref(640)
+const frame = ref(null)
+let observer = null
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => {
+    const width = Math.round(entry.contentRect.width)
+    if (width > 0) W.value = width
+  })
+  if (frame.value) observer.observe(frame.value)
+})
+onBeforeUnmount(() => observer?.disconnect())
 const MAX_BAR = 24
 const GAP = 2
 
@@ -35,7 +48,7 @@ const scale = computed(() => {
   const values = clean.value.map((p) => p.value)
   if (!values.length) return null
   const max = Math.max(...values) * 1.12 || 1
-  const plotW = W - PAD.left - PAD.right
+  const plotW = W.value - PAD.left - PAD.right
   const plotH = props.height - PAD.top - PAD.bottom
   // One band per calendar day in the range, not per data point: a day with no
   // data has to leave a hole rather than let its neighbours close ranks.
@@ -136,7 +149,7 @@ function shortDate(iso) {
 function onMove(event) {
   if (!scale.value || !svg.value) return
   const rect = svg.value.getBoundingClientRect()
-  const x = ((event.clientX - rect.left) / rect.width) * W - PAD.left
+  const x = ((event.clientX - rect.left) / rect.width) * W.value - PAD.left
   const slot = Math.floor(x / scale.value.band)
   // Bands are days now, so find the point sitting on that day — a band with no
   // data simply has no tooltip.
@@ -146,7 +159,7 @@ function onMove(event) {
 </script>
 
 <template>
-  <div class="chart">
+  <div ref="frame" class="chart">
     <svg
       v-if="scale"
       ref="svg"

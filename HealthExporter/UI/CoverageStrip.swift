@@ -42,27 +42,6 @@ struct CoverageStrip: View {
     }
 }
 
-/// The strip with its count spelled out beside it — the pairing used under the
-/// Today screen's lead sentence.
-struct CoverageSummary: View {
-    let validDays: Int
-    let windowDays: Int
-    /// "days" for most metrics, "nights" for sleep. A night is not a day, and
-    /// calling it one on the sleep screen reads as a rounding error.
-    var noun: String = "days"
-
-    var body: some View {
-        HStack(spacing: 10) {
-            CoverageStrip(validDays: validDays, windowDays: windowDays)
-            Text("\(validDays) of \(windowDays) \(noun) measured")
-                .figureFont(12, weight: .regular)
-                .foregroundStyle(Ink.muted)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(validDays) of \(windowDays) \(noun) measured")
-    }
-}
-
 /// The confidence grade as a pill, in the server's own vocabulary.
 ///
 /// Four grades, and only one of them is reassuring — which is the point. An

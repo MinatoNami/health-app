@@ -64,6 +64,60 @@ enum Ink {
     static let absentInk = Color(red: 0.910, green: 0.784, blue: 0.604) // #E8C89A
 }
 
+/// One hue per area of health, so an area is recognisable before its heading
+/// is read. The dashboard's dark-mode `--area-*` values, so a glance at either
+/// agrees. Marks only — icons, rings, bars — never body text, and never a
+/// verdict: a ring short of its target is still drawn in its own colour.
+enum AreaInk {
+    static let activity = Color(red: 1.000, green: 0.478, blue: 0.200)  // #FF7A33
+    static let heart = Color(red: 0.941, green: 0.380, blue: 0.561)     // #F0618F
+    static let sleep = Color(red: 0.545, green: 0.545, blue: 0.961)     // #8B8BF5
+    static let body = Color(red: 0.706, green: 0.482, blue: 0.902)      // #B47BE6
+    static let workouts = Color(red: 0.173, green: 0.773, blue: 0.698)  // #2CC5B2
+    static let mobility = Color(red: 0.886, green: 0.639, blue: 0.212)  // #E2A336
+    static let hearing = Color(red: 0.298, green: 0.592, blue: 0.933)   // #4C97EE
+    static let nutrition = Color(red: 0.373, green: 0.769, blue: 0.439) // #5FC470
+    static let other = Ink.muted
+
+    static func color(_ area: String) -> Color {
+        switch area {
+        case "activity": return activity
+        case "heart": return heart
+        case "sleep": return sleep
+        case "body": return body
+        case "workouts": return workouts
+        case "mobility": return mobility
+        case "hearing": return hearing
+        case "nutrition": return nutrition
+        default: return other
+        }
+    }
+
+    static func symbol(_ area: String) -> String {
+        switch area {
+        case "activity": return "flame.fill"
+        case "heart": return "heart.fill"
+        case "sleep": return "moon.fill"
+        case "body": return "scalemass.fill"
+        case "workouts": return "figure.run"
+        case "mobility": return "figure.walk"
+        case "hearing": return "ear"
+        case "nutrition": return "fork.knife"
+        default: return "ellipsis"
+        }
+    }
+
+    /// The three activity rings, in the colours the dashboard draws them.
+    static func ring(_ slug: String) -> Color {
+        switch slug {
+        case "step_count": return activity
+        case "active_energy_burned": return heart
+        case "apple_exercise_time": return workouts
+        default: return activity
+        }
+    }
+}
+
 extension Font {
     /// Figures, units, timestamps and section labels.
     ///

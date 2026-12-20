@@ -1,29 +1,22 @@
 import SwiftUI
 
-/// The landing screen, rebuilt around one idea: say the thing, then show the
-/// evidence for it.
+/// The home screen: where today stands, then each area of health.
 ///
-/// What this replaces — `StatusView` — was Health's idiom: six metrics at equal
-/// weight, each a name and a number and a percentage. That is the right shape
-/// for a database browser and the wrong one here, because this app has already
-/// done the arithmetic and has an opinion. A screen with no opinion makes the
-/// reader form one from six equal rows every morning.
+/// Ordered the way the question is asked on opening a health app — how is today
+/// going, did anything change, what are my latest readings — and written in the
+/// words a person would use. It replaced a screen that led with an analyst's
+/// sentence, a coverage strip and "What moved / Steady" sections: accurate, and
+/// not what anyone opening a health app is asking.
 ///
-/// So the order is: a sentence, the coverage it rests on, only the metrics that
-/// actually moved, everything steady compressed to chips, and anything that has
-/// *stopped* given its own callout. On a week where nothing moved this screen
-/// is nearly empty, which is exactly the behaviour `StatusView`'s own docstring
-/// argued for — "healthy days say almost nothing, which is what makes the bad
-/// day visible."
+/// Everything here is laid out from one payload the server computes
+/// (`/v1/analysis/today`), the same one the dashboard's Today page draws, with
+/// the same sentences (`HomeWords`). Nothing is recomputed on the phone, so the
+/// two cannot disagree about a number. Every card opens the metric behind it.
 struct TodayView: View {
     @EnvironmentObject private var services: AppServices
     @EnvironmentObject private var authorization: HealthAuthorization
     @EnvironmentObject private var engine: SyncEngine
-
-    /// A change under this is noise, not news. The server already grades
-    /// significance; this is the second gate, because "stable" still admits
-    /// small movements and three of those are not a headline.
-    private static let moverThreshold = 5.0
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -41,9 +34,7 @@ struct TodayView: View {
                     }
 
                     // Above the figures, because when this is showing the
-                    // figures below it may be days old — and the difference
-                    // between "you trained less" and "nothing has uploaded
-                    // since Tuesday" is the whole point of saying so.
+                    // figures below it may be days old.
                     if let banner = runningBanner {
                         // A rejected token goes straight to sign-in; everything
                         // else to Data, where the pipe is diagnosed.
@@ -52,21 +43,19 @@ struct TodayView: View {
                         }
                     }
 
-                    if let snapshot = engine.snapshot {
-                        if isBuildingBaseline(snapshot) {
-                            buildingLead(snapshot)
-                            recordedSoFar(snapshot)
-                        } else {
-                            lead(snapshot)
-                            if !movers(snapshot).isEmpty { moversSection(snapshot) }
-                            if !steady(snapshot).isEmpty { steadySection(snapshot) }
-                            ForEach(stale(snapshot)) { staleCallout($0) }
-                        }
-                        // Below the week, in both states: each section grades
-                        // its own data, and "still learning your range" is as
-                        // true on day three as the baseline message above it.
-                        if let lifestyle = engine.lifestyle, LifestyleSection.hasContent(lifestyle) {
-                            LifestyleSection(signals: lifestyle)
+                    if let today = engine.today {
+                        if isStalled { stalledNote }
+                        if engine.snapshot.map(isBuildingBaseline) == true { buildingNote }
+                        if !today.rings.isEmpty { activitySection(today) }
+                        highlightsSection(today)
+                        if !today.heart.isEmpty { vitalsSection(today.heart, title: "Heart", area: "heart") }
+                        if !today.body.isEmpty { vitalsSection(today.body, title: "Body", area: "body") }
+                        if let workouts = today.workouts { workoutsSection(workouts) }
+                        if let sleep = today.sleep { sleepSection(sleep) }
+                    } else if engine.todayUnsupported {
+                        updateServerCard
+                        if let snapshot = engine.snapshot, !recorded(snapshot).isEmpty {
+                            lastSevenDays(snapshot)
                         }
                     } else {
                         placeholder
@@ -78,11 +67,12 @@ struct TodayView: View {
             }
             .background(Ink.ground)
             .scrollContentBackground(.hidden)
-            // The only tab without it, and the first one people pull on.
-            .refreshable { await engine.refreshSnapshot() }
+            // A deliberate pull skips the server's minute-long cache.
+            .refreshable { await engine.refreshSnapshot(fresh: true) }
             .safeAreaInset(edge: .bottom) { askBar }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { syncButton } }
+            .navigationDestination(for: MetricRef.self) { MetricHistoryView(metric: $0) }
             .navigationDestination(for: HealthSnapshot.Comparison.self) { comparison in
                 MetricDetailView(comparison: comparison)
             }
@@ -93,23 +83,34 @@ struct TodayView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(Date().formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
-                .figureFont(13, weight: .medium)
-                .tracking(0.8)
-                .textCase(.uppercase)
-                .foregroundStyle(Ink.faint)
-            Spacer()
-            syncState
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                    .scaledFont(13, weight: .medium)
+                    .foregroundStyle(Ink.faint)
+                Spacer()
+                syncState
+            }
+            Text(greeting)
+                .scaledFont(28, weight: .bold)
+                .kerning(-0.6)
+                .foregroundStyle(Ink.primary)
+                .accessibilityAddTraits(.isHeader)
         }
+    }
+
+    private var greeting: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        if hour < 5 { return "Good evening" }
+        if hour < 12 { return "Good morning" }
+        if hour < 18 { return "Good afternoon" }
+        return "Good evening"
     }
 
     private var syncState: some View {
         HStack(spacing: 6) {
             Circle()
-                // Green means "something arrived", not "a token exists". The
-                // two came apart immediately: signed in on a simulator with no
-                // Health data showed a teal dot beside the words "not synced".
+                // Green means "something arrived", not "a token exists".
                 .fill(engine.settings.lastFullSyncAt == nil ? Ink.faint : Ink.measured)
                 .frame(width: 6, height: 6)
             Text(lastSyncedLabel)
@@ -134,134 +135,57 @@ struct TodayView: View {
         .accessibilityLabel("Sync now")
     }
 
-    // MARK: - The lead
+    // MARK: - Notes above the figures
 
-    /// One sentence, built from what actually moved.
-    ///
-    /// Assembled on the phone from figures the server computed — no new
-    /// arithmetic, only wording. It never claims a cause: "you trained harder
-    /// *and* slept longer", never "because".
-    private func lead(_ snapshot: HealthSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
-            Text(headline(snapshot))
-                .scaledFont(26, weight: .semibold)
-                .kerning(-0.5)
-                .lineSpacing(2)
-                // Dimmed when nothing is reaching the server. The numbers are
-                // still true — they were measured — they are just not about
-                // this week any more, and rendering them at full strength next
-                // to a failure banner invites reading them as current.
-                .foregroundStyle(isStalled ? Ink.secondary : Ink.primary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if isStalled {
-                Text("Figures through \(readableDay(snapshot.asOf)) — the last day that reached the server.")
-                    .scaledFont(12.5)
-                    .foregroundStyle(Ink.absentInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let widest = snapshot.metrics.first(where: { $0.isUsable }) {
-                CoverageSummary(
-                    validDays: widest.current.validDays,
-                    windowDays: widest.current.windowDays
-                )
-            }
-        }
-    }
-
-    // MARK: - The first week
-
-    /// True while there is data but nothing worth comparing yet.
-    ///
-    /// Week one is the state this app's whole idiom has nothing to say in:
-    /// every figure it shows is "your last 7 days against your own preceding
-    /// 28", and on day three there is no preceding 28. Without this branch the
-    /// screen fell through to "Nothing moved much against your last four
-    /// weeks" — which is not a cautious way of saying *no baseline yet*, it is
-    /// a claim of stability that was never measured.
+    /// True while there is data but no baseline to compare against yet.
     private func isBuildingBaseline(_ snapshot: HealthSnapshot) -> Bool {
         !snapshot.metrics.isEmpty && snapshot.metrics.allSatisfy { !$0.isUsable }
     }
 
-    /// The metric with the most days behind it, usable or not — the honest
-    /// denominator for "how far along is this".
-    private func widest(_ snapshot: HealthSnapshot) -> HealthSnapshot.Comparison? {
-        snapshot.metrics.max { $0.current.validDays < $1.current.validDays }
+    private var buildingNote: some View {
+        note(
+            icon: "hourglass",
+            title: "Still learning your usual days",
+            detail: "Today's numbers are real from the start. Usual ranges and week-on-week changes appear once there are a few weeks of data to compare against."
+        )
     }
 
-    private func buildingLead(_ snapshot: HealthSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
-            Text("Not enough days yet to compare anything.")
-                .scaledFont(26, weight: .semibold)
-                .kerning(-0.5)
-                .lineSpacing(2)
-                .foregroundStyle(Ink.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    private var stalledNote: some View {
+        note(
+            icon: "icloud.slash",
+            title: "These figures may be out of date",
+            detail: "Nothing new has reached your server recently, so today's numbers stop where the last upload did."
+        )
+    }
 
-            if let widest = widest(snapshot) {
-                CoverageSummary(
-                    validDays: widest.current.validDays,
-                    windowDays: widest.current.windowDays
-                )
-            }
+    private var updateServerCard: some View {
+        note(
+            icon: "arrow.up.circle",
+            title: "Your server needs an update",
+            detail: "This screen needs a newer server to show today's activity, heart and body readings. Your week's figures from the current server are below."
+        )
+    }
 
-            Text("A week against your own baseline needs a baseline. Yours is being built — comparisons start appearing once there are enough days on both sides of the window.")
-                .scaledFont(13.5)
-                .lineSpacing(2)
+    private func note(icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .scaledFont(16)
                 .foregroundStyle(Ink.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// What has actually been recorded, with the day count attached.
-    ///
-    /// Deliberately *not* labelled "yesterday". The value is the mean over
-    /// however many days exist, and on two days that is a mean of two — calling
-    /// it a single day would be the same species of lie as showing it as a
-    /// weekly average.
-    private func recordedSoFar(_ snapshot: HealthSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Recorded so far").sectionLabelStyle()
-            VStack(spacing: 0) {
-                ForEach(Array(recorded(snapshot).enumerated()), id: \.element.id) { index, metric in
-                    if index > 0 { Divider().overlay(Ink.divider) }
-                    HStack {
-                        Text(MetricStyle.shortLabel(metric.metricSlug, fallback: metric.label))
-                            .scaledFont(13.5)
-                            .foregroundStyle(Ink.secondary)
-                        Spacer()
-                        Text(MetricFormat.value(metric.current.value, slug: metric.metricSlug))
-                            .figureFont(13.5)
-                            .foregroundStyle(Ink.primary)
-                        Text(MetricStyle.unit(metric.unit, slug: metric.metricSlug))
-                            .scaledFont(11.5)
-                            .foregroundStyle(Ink.faint)
-                        Text("· \(metric.current.validDays)d")
-                            .figureFont(11.5, weight: .regular)
-                            .foregroundStyle(Ink.faint)
-                    }
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 13)
-                }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .scaledFont(14, weight: .semibold)
+                    .foregroundStyle(Ink.primary)
+                Text(detail)
+                    .scaledFont(13)
+                    .foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .cardStyle()
-
-            Text("Averages over the days recorded, not single readings. One day is not a trend and is not shown as one.")
-                .scaledFont(12.5)
-                .foregroundStyle(Ink.faint)
-                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
-    }
-
-    /// `as_of` arrives as a plain `yyyy-MM-dd`. Fine on the wire, wrong in a
-    /// sentence — "Figures through 2026-08-25" reads like a log line.
-    private func readableDay(_ raw: String) -> String {
-        let parser = DateFormatter()
-        parser.dateFormat = "yyyy-MM-dd"
-        parser.timeZone = .current
-        guard let date = parser.date(from: raw) else { return raw }
-        return date.formatted(.dateTime.day().month(.abbreviated))
+        .padding(14)
+        .cardStyle()
+        .accessibilityElement(children: .combine)
     }
 
     /// True when delivery is broken rather than merely quiet.
@@ -273,16 +197,7 @@ struct TodayView: View {
         }
     }
 
-    private func recorded(_ snapshot: HealthSnapshot) -> [HealthSnapshot.Comparison] {
-        snapshot.metrics.filter { ($0.current.validDays) > 0 }
-    }
-
-    /// Whatever the sync layer wants said, if anything. Nil on an ordinary day
-    /// — a healthy app says nothing here, which is what makes the bad day
-    /// visible.
-    ///
-    /// No invented progress figures: nothing in this app knows how long a
-    /// backfill has to go, so it reports the phase it is actually in.
+    /// Whatever the sync layer wants said, if anything. Nil on an ordinary day.
     private var runningBanner: SyncBanner.State? {
         SyncBanner.state(
             phase: engine.phase,
@@ -292,62 +207,115 @@ struct TodayView: View {
         )
     }
 
-    private func headline(_ snapshot: HealthSnapshot) -> String {
-        let moved = movers(snapshot)
-        guard !moved.isEmpty else {
-            return "Nothing moved much against your last four weeks."
+    private func ref(_ slug: String, _ label: String, unit: String?, cumulative: Bool, area: String?) -> MetricRef {
+        MetricRef.resolve(
+            slug: slug, label: label, catalog: engine.browse,
+            fallbackUnit: unit, cumulative: cumulative, area: area
+        )
+    }
+
+    // MARK: - Today's activity
+
+    private func activitySection(_ today: TodaySummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AreaHeader(title: "Today's activity", area: "activity", note: "So far today")
+
+            VStack(spacing: 0) {
+                ForEach(Array(today.rings.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 { Divider().overlay(Ink.divider) }
+                    NavigationLink(value: ref(entry.metricSlug, entry.label, unit: entry.unit, cumulative: true, area: "activity")) {
+                        RingRow(entry: entry)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            let exercise = engine.lifestyle?.activity
+            if !today.also.isEmpty || exercise != nil {
+                Divider().overlay(Ink.divider)
+                LazyVGrid(columns: alsoColumns, alignment: .leading, spacing: 8) {
+                    ForEach(today.also) { entry in
+                        NavigationLink(value: ref(entry.metricSlug, entry.label, unit: entry.unit, cumulative: true, area: "activity")) {
+                            AlsoItem(entry: entry)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if let exercise {
+                        ExerciseWeekItem(minutes: exercise.current.minutes)
+                    }
+                }
+            }
         }
-        let phrases = moved.prefix(2).map { phrase(for: $0) }
-        let joined = phrases.count == 2 ? "\(phrases[0]) and \(phrases[1])" : phrases[0]
-        return "You \(joined) than your last four weeks."
+        .padding(16)
+        .cardStyle()
     }
 
-    private func phrase(for c: HealthSnapshot.Comparison) -> String {
-        let up = (c.change ?? 0) > 0
-        switch c.metricSlug {
-        case "apple_exercise_time": return up ? "trained harder" : "trained less"
-        case "sleep_analysis": return up ? "slept longer" : "slept less"
-        case "step_count": return up ? "moved more" : "moved less"
-        case "resting_heart_rate": return up ? "had a higher resting heart rate" : "had a lower resting heart rate"
-        case "heart_rate_variability_sdnn": return up ? "recovered better" : "recovered less"
-        default: return "\(up ? "saw more" : "saw less") \(c.label.lowercased())"
-        }
+    private var alsoColumns: [GridItem] {
+        let count = typeSize.isAccessibilitySize ? 1 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .topLeading), count: count)
     }
 
-    // MARK: - Sections
+    // MARK: - This week
 
-    private func movers(_ snapshot: HealthSnapshot) -> [HealthSnapshot.Comparison] {
-        snapshot.metrics
-            .filter { $0.isUsable && abs($0.changePct ?? 0) >= Self.moverThreshold }
-            .sorted { abs($0.changePct ?? 0) > abs($1.changePct ?? 0) }
-    }
-
-    private func steady(_ snapshot: HealthSnapshot) -> [HealthSnapshot.Comparison] {
-        snapshot.metrics.filter { $0.isUsable && abs($0.changePct ?? 0) < Self.moverThreshold }
-    }
-
-    private func stale(_ snapshot: HealthSnapshot) -> [HealthSnapshot.Stale] {
-        snapshot.metricsNotSyncing ?? []
-    }
-
-    private func moversSection(_ snapshot: HealthSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("What moved").sectionLabelStyle()
-            VStack(spacing: 4) {
-                ForEach(movers(snapshot)) { MoverRow(comparison: $0) }
+    @ViewBuilder
+    private func highlightsSection(_ today: TodaySummary) -> some View {
+        let stopped = today.stoppedToShow
+        if today.highlights.isEmpty, stopped.isEmpty {
+            (Text(HomeWords.steadyTitle).fontWeight(.semibold).foregroundColor(Ink.primary)
+                + Text(" " + HomeWords.steadyDetail).foregroundColor(Ink.secondary))
+                .scaledFont(14)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .cardStyle()
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                AreaHeader(title: "This week", note: "Compared with your previous four weeks")
+                ForEach(today.highlights) { highlight in
+                    NavigationLink(value: ref(highlight.metricSlug, highlightLabel(highlight.metricSlug), unit: nil, cumulative: isCumulative(highlight.metricSlug), area: nil)) {
+                        HighlightCard(
+                            icon: highlight.direction == "down" ? "arrow.down" : "arrow.up",
+                            tone: highlight.tone ?? "neutral",
+                            title: highlight.title,
+                            detail: highlight.detail ?? "",
+                            showsChevron: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                ForEach(stopped) { item in
+                    HighlightCard(
+                        icon: "exclamationmark",
+                        tone: "attention",
+                        title: HomeWords.stoppedTitle(item),
+                        detail: HomeWords.stoppedDetail(item),
+                        showsChevron: false
+                    )
+                }
             }
         }
     }
 
-    private func steadySection(_ snapshot: HealthSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text("Steady").sectionLabelStyle()
-            // A wrapping run of chips. `Layout` would be tidier; this keeps the
-            // file free of one for three items.
-            FlowRow(spacing: 8) {
-                ForEach(steady(snapshot)) { comparison in
-                    NavigationLink(value: comparison) {
-                        SteadyChip(comparison: comparison)
+    /// The name a history screen opened from a highlight is titled with.
+    private func highlightLabel(_ slug: String) -> String {
+        engine.browse?.metric(slug)?.label ?? MetricName.display(slug)
+    }
+
+    private func isCumulative(_ slug: String) -> Bool {
+        ["step_count", "apple_exercise_time", "active_energy_burned", "sleep_analysis"].contains(slug)
+    }
+
+    // MARK: - Heart and body
+
+    private func vitalsSection(_ vitals: [TodaySummary.Vital], title: String, area: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AreaHeader(title: title, area: area, actionLabel: "Show all") {
+                services.browse(area: area)
+            }
+            LazyVGrid(columns: vitalColumns, spacing: 10) {
+                ForEach(vitals) { vital in
+                    NavigationLink(value: ref(vital.metricSlug, vital.label, unit: vital.unit, cumulative: false, area: area)) {
+                        VitalCard(vital: vital, area: area)
                     }
                     .buttonStyle(.plain)
                 }
@@ -355,42 +323,132 @@ struct TodayView: View {
         }
     }
 
-    private func staleCallout(_ item: HealthSnapshot.Stale) -> some View {
-        Button {
-            services.selectedTab = .data
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "exclamationmark.circle")
-                    .scaledFont(17)
-                    .foregroundStyle(Ink.absent)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(staleTitle(item))
-                        .scaledFont(13, weight: .semibold)
-                        .foregroundStyle(Ink.absentInk)
-                    Text("Not zero — absent. Nothing has been recorded since then.")
+    private var vitalColumns: [GridItem] {
+        let count = typeSize.isAccessibilitySize ? 1 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: count)
+    }
+
+    // MARK: - Workouts
+
+    private func workoutsSection(_ workouts: TodaySummary.Workouts) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AreaHeader(title: "Workouts", area: "workouts", note: thisWeekLine(workouts))
+
+            if workouts.recent.isEmpty {
+                Text("No workouts in the last four weeks.")
+                    .scaledFont(13.5)
+                    .foregroundStyle(Ink.muted)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(workouts.recent.prefix(5).enumerated()), id: \.offset) { index, session in
+                        if index > 0 { Divider().overlay(Ink.divider) }
+                        WorkoutRow(session: session)
+                    }
+                }
+            }
+            if let footer = HomeWords.workoutsFooter(workouts) {
+                Text(footer)
+                    .scaledFont(12)
+                    .foregroundStyle(Ink.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .cardStyle()
+    }
+
+    private func thisWeekLine(_ workouts: TodaySummary.Workouts) -> String {
+        let count = workouts.thisWeek?.count ?? 0
+        return "\(count) this week · \(HomeWords.duration(workouts.thisWeek?.minutes ?? 0))"
+    }
+
+    // MARK: - Sleep
+
+    private func sleepSection(_ sleep: TodaySummary.Sleep) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                AreaHeader(title: "Sleep", area: "sleep")
+                NavigationLink(value: ref("sleep_analysis", "Sleep", unit: "h", cumulative: true, area: "sleep")) {
+                    Text("History")
+                        .scaledFont(13.5, weight: .medium)
+                        .foregroundStyle(Ink.accent)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+
+            if sleep.isRecent, let night = sleep.lastNight {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(HomeWords.hoursMinutes(night.hours))
+                        .figureFont(28, weight: .bold)
+                        .foregroundStyle(Ink.primary)
+                    Text(night.isLastNight == true ? "Last night" : HomeWords.dayLabel(night.date))
+                        .scaledFont(13)
+                        .foregroundStyle(Ink.muted)
+                }
+                .accessibilityElement(children: .combine)
+                if !sleep.nights.isEmpty {
+                    WeekBars(days: sleep.nights, color: AreaInk.sleep)
+                }
+                if let average = sleep.averageHours, average > 0 {
+                    Text("Averaging \(HomeWords.hoursMinutes(average)) a night this week.")
                         .scaledFont(12)
+                        .foregroundStyle(Ink.faint)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(HomeWords.sleepStoppedTitle(sleep))
+                        .scaledFont(16, weight: .semibold)
+                        .foregroundStyle(Ink.primary)
+                    Text(HomeWords.sleepStoppedDetail(sleep))
+                        .scaledFont(13)
                         .foregroundStyle(Ink.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
+                .accessibilityElement(children: .combine)
             }
-            .multilineTextAlignment(.leading)
-            .padding(14)
-            .background(Ink.absent.opacity(0.07))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Ink.absent.opacity(0.22), lineWidth: 1)
-            )
         }
-        .buttonStyle(.plain)
+        .padding(16)
+        .cardStyle()
     }
 
-    private func staleTitle(_ item: HealthSnapshot.Stale) -> String {
-        guard let days = item.daysSince else { return "\(item.label) has stopped arriving" }
-        if days <= 0 { return "\(item.label) arrived today, but not this week" }
-        if days < 14 { return "\(item.label) stopped \(days) days ago" }
-        return "\(item.label) stopped \(days / 7) weeks ago"
+    // MARK: - Older server
+
+    private func recorded(_ snapshot: HealthSnapshot) -> [HealthSnapshot.Comparison] {
+        snapshot.metrics.filter { $0.current.validDays > 0 }
+    }
+
+    /// What a server without the home screen can still say: each metric's
+    /// average over the last seven days, opening its detail.
+    private func lastSevenDays(_ snapshot: HealthSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AreaHeader(title: "Last 7 days", note: "Daily averages")
+            VStack(spacing: 0) {
+                ForEach(Array(recorded(snapshot).enumerated()), id: \.element.id) { index, metric in
+                    if index > 0 { Divider().overlay(Ink.divider) }
+                    NavigationLink(value: metric) {
+                        HStack {
+                            Text(MetricStyle.shortLabel(metric.metricSlug, fallback: metric.label))
+                                .scaledFont(14)
+                                .foregroundStyle(Ink.secondary)
+                            Spacer()
+                            Text(MetricFormat.value(metric.current.value, slug: metric.metricSlug))
+                                .figureFont(14)
+                                .foregroundStyle(Ink.primary)
+                            Text(MetricStyle.unit(metric.unit, slug: metric.metricSlug))
+                                .scaledFont(11.5)
+                                .foregroundStyle(Ink.faint)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .accessibilityElement(children: .combine)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 15)
+            .cardStyle()
+        }
     }
 
     // MARK: - Other states
@@ -420,10 +478,15 @@ struct TodayView: View {
 
     private var placeholder: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(engine.isSignedIn ? "No reading yet." : "Sign in to see your week.")
+            Text(engine.isSignedIn ? "No reading yet." : "Sign in to see your day.")
                 .scaledFont(22, weight: .semibold)
                 .foregroundStyle(Ink.secondary)
-            if !engine.isSignedIn {
+            if engine.isSignedIn {
+                Text("Your day appears here once the server answers. Pull down to check again.")
+                    .scaledFont(13)
+                    .foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
                 Button("Sign In") { services.openSettings() }
                     .scaledFont(14, weight: .semibold)
                     .foregroundStyle(Ink.ground)
@@ -450,8 +513,7 @@ struct TodayView: View {
                     .foregroundStyle(Ink.accent)
                 // Not disabled while the baseline builds. The server answers
                 // a thin week honestly — that is what the confidence grades are
-                // for — and "why is there nothing here yet?" is a fair question
-                // to want answered on day two.
+                // for.
                 Text(engine.snapshot.map(isBuildingBaseline) == true
                      ? "Ask — answers will say how thin the data is"
                      : "Ask about your health data")
@@ -474,351 +536,326 @@ struct TodayView: View {
 
 // MARK: - Pieces
 
-private struct MoverRow: View {
-    let comparison: HealthSnapshot.Comparison
+/// One activity ring with what it is measured against and the last week.
+struct RingRow: View {
+    let entry: TodaySummary.Entry
+
+    private var color: Color { AreaInk.ring(entry.metricSlug) }
 
     var body: some View {
-        NavigationLink(value: comparison) {
-            HStack(spacing: 13) {
-                Capsule()
-                    .fill(tint)
-                    .frame(width: 3)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(MetricStyle.shortLabel(comparison.metricSlug, fallback: comparison.label))
-                            .scaledFont(15, weight: .medium)
-                            .foregroundStyle(Ink.primary)
-                        Spacer(minLength: 0)
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text(MetricFormat.value(comparison.current.value, slug: comparison.metricSlug))
-                                .figureFont(24)
-                                .foregroundStyle(Ink.primary)
-                            Text(MetricStyle.unit(comparison.unit, slug: comparison.metricSlug))
-                                .scaledFont(12)
-                                .foregroundStyle(Ink.muted)
-                        }
-                    }
-                    HStack(spacing: 4) {
-                        Text(MetricFormat.change(comparison.changePct))
-                            .scaledFont(13, weight: .semibold)
-                            .foregroundStyle(tint)
-                        Text("on \(MetricFormat.value(comparison.baseline.value, slug: comparison.metricSlug)) \(MetricStyle.unit(comparison.unit, slug: comparison.metricSlug))")
-                            .scaledFont(13)
-                            .foregroundStyle(Ink.muted)
-                    }
-                }
-                // `faint`, as on Data. `hairline` measured 1.34:1 — a chevron
-                // nobody could see.
-                Image(systemName: "chevron.right")
-                    .scaledFont(12, weight: .semibold)
-                    .foregroundStyle(Ink.faint)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 62)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        // A label, a large figure and a delta on one line stop fitting past
-        // this size; capped here rather than rebuilt for every width.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    }
-
-    /// Neutral-direction metrics get no colour at all. Calling a weight change
-    /// good or bad is a judgement this app has no business making, and the
-    /// server already encodes that as `direction == "neutral"`.
-    private var tint: Color {
-        switch comparison.tone {
-        case .good: return Ink.measured
-        case .watch: return Ink.absent
-        case .neutral: return Ink.faint
-        }
-    }
-}
-
-private struct SteadyChip: View {
-    let comparison: HealthSnapshot.Comparison
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text(MetricStyle.shortLabel(comparison.metricSlug, fallback: comparison.label))
-                .scaledFont(12)
-                .foregroundStyle(Ink.muted)
-            Text(MetricFormat.value(comparison.current.value, slug: comparison.metricSlug))
-                .figureFont(13)
-                .foregroundStyle(Ink.primary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Ink.raised)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Ink.hairline, lineWidth: 1)
-        )
-    }
-}
-
-/// Habits and recovery: last night against the person's own range, then one
-/// row per habit. Measurements and what they were judged against — never a
-/// score. Colour appears only on a range edge that was actually crossed, and
-/// carries the word as well.
-private struct LifestyleSection: View {
-    let signals: LifestyleSignals
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text("Habits & recovery").sectionLabelStyle()
-            if let overnight = signals.overnight {
-                OvernightCard(overnight: overnight)
-            }
-            let rows = Self.rows(signals)
-            if !rows.isEmpty {
+        HStack(spacing: 16) {
+            ProgressRing(progress: entry.progress, color: color) {
                 VStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        if index > 0 { Divider().overlay(Ink.divider) }
-                        HabitRow(row: row)
+                    Text(HomeWords.num(entry.value))
+                        .figureFont(15, weight: .bold)
+                        .foregroundStyle(Ink.primary)
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                    if let unit = entry.unit, !unit.isEmpty {
+                        Text(unit)
+                            .scaledFont(10)
+                            .foregroundStyle(Ink.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                 }
-                .padding(.horizontal, 14)
-                .cardStyle()
             }
-        }
-    }
-
-    /// Whether there is anything to put under the header at all.
-    static func hasContent(_ signals: LifestyleSignals) -> Bool {
-        signals.overnight != nil || !rows(signals).isEmpty
-    }
-
-    private static func whole(_ value: Double) -> String { "\(Int(value.rounded()))" }
-
-    private static func rows(_ signals: LifestyleSignals) -> [HabitRow.Model] {
-        var out: [HabitRow.Model] = []
-        if let r = signals.sleepRegularity {
-            if let sri = r.sri {
-                // Named rather than shown "/ 100", which read as a grade.
-                let parts = [r.label, r.baseline.sri.map { "previous 4 weeks \(whole($0))" }]
-                out.append(.init(
-                    title: "Sleep regularity",
-                    value: whole(sri),
-                    unit: "index",
-                    detail: parts.compactMap { $0 }.joined(separator: " · ")
-                ))
-            } else {
-                out.append(.init(title: "Sleep regularity", value: "—", unit: "", detail: r.confidenceReason))
-            }
-        }
-        if let a = signals.activity {
-            let weeks = a.weeksCounted == 1 ? "week" : "weeks"
-            var detail = "150–300 min guideline met \(a.weeksMet) of the last \(a.weeksCounted) \(weeks)"
-            // A gap stays a gap: a week the watch sat in a drawer for two days
-            // says so rather than reading as a light week.
-            if a.current.knownDays < 7 {
-                detail += " · \(a.current.knownDays) of 7 days recorded"
-            }
-            out.append(.init(title: "Exercise, 7 days", value: "\(a.current.minutes)", unit: "min", detail: detail))
-        }
-        if let d = signals.daylight, let value = d.current.value {
-            var detail = "28-day baseline " + (d.baseline.value.map { "\(whole($0)) min" } ?? "—")
-            if let pct = d.changePct, d.significance == "notable" {
-                detail += " · \(MetricFormat.change(pct))"
-            }
-            out.append(.init(title: "Time in daylight", value: whole(value), unit: "min/day", detail: detail))
-        }
-        if let f = signals.cardioFitness, let latest = f.latest {
-            let direction = f.direction == "unclear" ? "too few estimates to say" : f.direction
-            out.append(.init(
-                title: "Cardio fitness",
-                value: String(format: "%.1f", latest),
-                unit: "VO₂ max",
-                detail: "90 days: \(direction) · \(f.estimates) estimates"
-            ))
-        }
-        return out
-    }
-}
-
-private struct OvernightCard: View {
-    let overnight: LifestyleSignals.Overnight
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .scaledFont(14, weight: .semibold)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.label)
+                    .scaledFont(15, weight: .semibold)
                     .foregroundStyle(Ink.primary)
-                Spacer(minLength: 8)
-                Text(statusText)
-                    .scaledFont(12, weight: overnight.isFlagged ? .semibold : .regular)
-                    .foregroundStyle(overnight.isFlagged ? Ink.absentInk : Ink.muted)
-            }
-            VStack(spacing: 6) {
-                ForEach(overnight.metrics) { metric in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(metric.label)
-                            .scaledFont(13)
-                            .foregroundStyle(Ink.secondary)
-                        Spacer(minLength: 6)
-                        Text(value(metric))
-                            .figureFont(13)
-                            .foregroundStyle(Ink.primary)
-                        Text(range(metric))
-                            .scaledFont(11, weight: metric.isOutside ? .semibold : .regular)
-                            .foregroundStyle(metric.isOutside ? Ink.absentInk : Ink.faint)
-                            .frame(minWidth: 96, alignment: .trailing)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            Text(overnight.observation)
-                .scaledFont(12)
-                .foregroundStyle(Ink.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(14)
-        .background(overnight.isFlagged ? Ink.absent.opacity(0.07) : Color.clear)
-        .cardStyle()
-        // Three columns to a row; past this size they stop fitting.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    }
-
-    private var title: String {
-        if overnight.isLastNight == true { return "Last night" }
-        guard let raw = overnight.nightOf, let day = Self.parser.date(from: raw) else {
-            return "Overnight"
-        }
-        return "Night of " + day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-    }
-
-    private var statusText: String {
-        switch overnight.status {
-        case "outside_range": return "Outside your usual range"
-        case "within_range": return "Within your usual range"
-        case "building": return "Learning your range"
-        default: return "No recent night"
-        }
-    }
-
-    private func value(_ m: LifestyleSignals.OvernightMetric) -> String {
-        guard let v = m.value else { return "—" }
-        return format(v, m)
-    }
-
-    private func range(_ m: LifestyleSignals.OvernightMetric) -> String {
-        guard let low = m.typicalLow, let high = m.typicalHigh else {
-            return m.status == "missing" ? "not recorded" : "no range yet"
-        }
-        let span = "\(format(low, m, unit: false))–\(format(high, m, unit: false))"
-        return m.isOutside ? "\(m.status) usual \(span)" : "usual \(span)"
-    }
-
-    /// Sleep as hours and minutes, breathing as breaths, the rest as sent.
-    private func format(_ v: Double, _ m: LifestyleSignals.OvernightMetric, unit: Bool = true) -> String {
-        switch m.metric {
-        case "sleep_duration":
-            let minutes = Int((v * 60).rounded())
-            return "\(minutes / 60)h \(String(format: "%02d", minutes % 60))m"
-        case "wrist_temperature":
-            return String(format: "%.2f", v) + (unit ? " °C" : "")
-        case "respiratory_rate":
-            return String(format: "%.1f", v) + (unit ? " br/min" : "")
-        case "blood_oxygen":
-            return String(format: "%.0f", v) + (unit ? "%" : "")
-        case "overnight_hrv":
-            return "\(Int(v.rounded()))" + (unit ? " ms" : "")
-        default:
-            return "\(Int(v.rounded()))" + (unit ? " bpm" : "")
-        }
-    }
-
-    private static let parser: DateFormatter = {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-}
-
-private struct HabitRow: View {
-    struct Model {
-        var title: String
-        var value: String
-        var unit: String
-        var detail: String
-    }
-
-    let row: Model
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(row.title)
-                    .scaledFont(14, weight: .medium)
-                    .foregroundStyle(Ink.primary)
-                Spacer(minLength: 8)
-                Text(row.value)
-                    .figureFont(18)
-                    .foregroundStyle(Ink.primary)
-                if !row.unit.isEmpty {
-                    Text(row.unit)
-                        .scaledFont(11)
-                        .foregroundStyle(Ink.muted)
-                }
-            }
-            if !row.detail.isEmpty {
-                Text(row.detail)
+                Text(HomeWords.targetLine(entry))
+                    .scaledFont(12)
+                    .foregroundStyle(Ink.secondary)
+                Text(HomeWords.ringNote(entry))
                     .scaledFont(12)
                     .foregroundStyle(Ink.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 4)
+                if !entry.week.isEmpty {
+                    WeekBars(days: entry.week, target: entry.target, color: color, height: 26)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .scaledFont(12, weight: .semibold)
+                .foregroundStyle(Ink.faint)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityHint("Opens its history")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var accessibilityText: String {
+        let unit = entry.unit.map { " \($0)" } ?? ""
+        let note = HomeWords.ringNote(entry)
+        return "\(entry.label): \(HomeWords.num(entry.value))\(unit) so far today. \(HomeWords.targetLine(entry))." + (note.isEmpty ? "" : " \(note).")
+    }
+}
+
+/// Distance, flights, daylight: a value and what a usual day looks like.
+struct AlsoItem: View {
+    let entry: TodaySummary.Entry
+
+    private var decimals: Int { entry.unit == "km" ? 1 : 0 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(entry.label)
+                .scaledFont(12)
+                .foregroundStyle(Ink.muted)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(HomeWords.num(entry.value, decimals))
+                    .figureFont(18)
+                    .foregroundStyle(Ink.primary)
+                if let unit = entry.unit, !unit.isEmpty {
+                    Text(unit)
+                        .scaledFont(12)
+                        .foregroundStyle(Ink.secondary)
+                }
+            }
+            if let typical = entry.typical {
+                Text("usually \(HomeWords.num(typical, decimals))")
+                    .scaledFont(11)
+                    .foregroundStyle(Ink.faint)
             }
         }
-        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens its history")
+    }
+}
+
+/// The week's exercise minutes against the 150-minute guideline, from the
+/// lifestyle signals. Said as a fact either way.
+private struct ExerciseWeekItem: View {
+    let minutes: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Exercise this week")
+                .scaledFont(12)
+                .foregroundStyle(Ink.muted)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(HomeWords.num(Double(minutes)))
+                    .figureFont(18)
+                    .foregroundStyle(Ink.primary)
+                Text("min")
+                    .scaledFont(12)
+                    .foregroundStyle(Ink.secondary)
+            }
+            Text("\(minutes >= 150 ? "Meets" : "Below") the 150 min weekly guideline")
+                .scaledFont(11)
+                .foregroundStyle(Ink.faint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// A wrapping HStack. SwiftUI has no built-in one before the `Layout` protocol
-/// gets involved, and three chips do not justify a custom `Layout`.
-struct FlowRow: Layout {
-    var spacing: CGFloat = 8
+/// A change this week, or a measurement that stopped arriving. The tone tints
+/// the icon only — never red, and never the words.
+struct HighlightCard: View {
+    let icon: String
+    let tone: String
+    let title: String
+    let detail: String
+    let showsChevron: Bool
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        // Never `.infinity`. An unbounded proposal — which happens whenever
-        // this is measured outside a width-constraining parent — used to be
-        // returned verbatim as the layout's own width, and a `Layout` reporting
-        // an infinite size is how SwiftUI ends up in a layout loop that paints
-        // nothing. Unbounded means "as wide as you like", so the honest answer
-        // is the widest single row.
-        let natural = sizes.reduce(0) { $0 + $1.width + spacing }
-        let width = proposal.width ?? natural
-
-        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
-        for size in sizes {
-            if x + size.width > width, x > 0 {
-                x = 0
-                y += lineHeight + spacing
-                lineHeight = 0
-            }
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
+    private var foreground: Color {
+        switch tone {
+        case "good": return Ink.measured
+        case "attention": return Ink.absentInk
+        default: return Ink.muted
         }
-        return CGSize(width: min(width, natural), height: y + lineHeight)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX, x > bounds.minX {
-                x = bounds.minX
-                y += lineHeight + spacing
-                lineHeight = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
+    private var wash: Color {
+        switch tone {
+        case "good": return Ink.measured.opacity(0.16)
+        case "attention": return Ink.absent.opacity(0.22)
+        default: return Ink.hairline
         }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .scaledFont(14, weight: .bold)
+                .foregroundStyle(foreground)
+                .frame(width: 30, height: 30)
+                .background(wash, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .scaledFont(15, weight: .semibold)
+                    .foregroundStyle(Ink.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .scaledFont(13)
+                        .foregroundStyle(Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundStyle(Ink.faint)
+                    .padding(.top, 8)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The latest heart or body reading, a month of them as a line, and what it
+/// means in words: against the usual range for heart, as a 30-day change for
+/// body — weight is followed as a direction, not judged against a band.
+struct VitalCard: View {
+    let vital: TodaySummary.Vital
+    let area: String
+
+    private var isHeart: Bool { area == "heart" }
+
+    private var statusText: String {
+        isHeart ? HomeWords.status(vital).text : HomeWords.monthChange(vital)
+    }
+
+    private var statusColor: Color {
+        guard isHeart else { return Ink.secondary }
+        switch HomeWords.status(vital).tone {
+        case .ok: return Ink.primary
+        case .good: return Ink.measured
+        case .attention: return Ink.absentInk
+        case .muted: return Ink.secondary
+        }
+    }
+
+    private var sub: String {
+        if isHeart { return HomeWords.vitalSub(vital) }
+        return "Measured \(HomeWords.dayLabel(vital.date, inline: true))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(vital.label)
+                .scaledFont(13, weight: .medium)
+                .foregroundStyle(Ink.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(HomeWords.num(vital.value, vital.places))
+                    .figureFont(24, weight: .bold)
+                    .foregroundStyle(Ink.primary)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                if let unit = vital.unit, !unit.isEmpty {
+                    Text(unit)
+                        .scaledFont(12.5)
+                        .foregroundStyle(Ink.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Sparkline(
+                points: vital.spark,
+                low: isHeart ? vital.usualLow : nil,
+                high: isHeart ? vital.usualHigh : nil,
+                color: AreaInk.color(area)
+            )
+            .padding(.vertical, 5)
+            Text(statusText)
+                .scaledFont(13, weight: .semibold)
+                .foregroundStyle(statusColor)
+                .fixedSize(horizontal: false, vertical: true)
+            if !sub.isEmpty {
+                Text(sub)
+                    .scaledFont(11.5)
+                    .foregroundStyle(Ink.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(13)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .cardStyle()
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityHint("Opens its history")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var accessibilityText: String {
+        let unit = vital.unit.map { " \($0)" } ?? ""
+        let parts = ["\(vital.label), \(HomeWords.num(vital.value, vital.places))\(unit)", statusText, sub]
+        return parts.filter { !$0.isEmpty }.joined(separator: ". ") + "."
+    }
+}
+
+/// One recent session: what, when, and how long, far and hard.
+struct WorkoutRow: View {
+    let session: TodaySummary.Workouts.Session
+
+    private var symbol: String {
+        switch (session.activity ?? "").lowercased() {
+        case "running": return "figure.run"
+        case "walking": return "figure.walk"
+        case "hiking": return "figure.hiking"
+        case "cycling": return "figure.outdoor.cycle"
+        case "swimming": return "figure.pool.swim"
+        default: return "figure.mixed.cardio"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .scaledFont(15, weight: .semibold)
+                .foregroundStyle(AreaInk.workouts)
+                .frame(width: 34, height: 34)
+                .background(AreaInk.workouts.opacity(0.14), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(HomeWords.titleCase(session.activity))
+                    .scaledFont(14, weight: .semibold)
+                    .foregroundStyle(Ink.primary)
+                Text(HomeWords.workoutWhen(session.startedAt))
+                    .scaledFont(12)
+                    .foregroundStyle(Ink.faint)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(HomeWords.duration(session.minutes))
+                    .figureFont(13.5)
+                    .foregroundStyle(Ink.primary)
+                let extras = [
+                    session.distanceKm.map { "\(HomeWords.num($0, 1)) km" },
+                    session.activeEnergyKcalEstimated.map { "\(HomeWords.num($0)) kcal" },
+                ].compactMap { $0 }
+                if !extras.isEmpty {
+                    Text(extras.joined(separator: " · "))
+                        .figureFont(11.5, weight: .regular)
+                        .foregroundStyle(Ink.muted)
+                }
+            }
+        }
+        .frame(minHeight: 52)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }

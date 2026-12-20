@@ -49,7 +49,18 @@
   --bubble-user: #ececea;
   --bubble-assistant: var(--surface-1);
 
-  --radius: 10px;
+  /* One hue per area of health. Marks only (rings, icons, sparklines) — text
+     stays ink, so none of these has to clear a text contrast bar. */
+  --area-activity: #e8590c;
+  --area-heart: #d6336c;
+  --area-sleep: #5b5bd6;
+  --area-body: #8e4ec6;
+  --area-workouts: #12a594;
+  --area-mobility: #c98500;
+  --area-hearing: #2a78d6;
+  --area-nutrition: #46a758;
+
+  --radius: 14px;
   --radius-lg: 14px;
   --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
@@ -76,6 +87,14 @@
     --critical-text: #ef7a6d;  /* 6.37:1 */
     --accent-soft: rgba(57, 135, 229, 0.16);
     --bubble-user: #2a2a28;
+    --area-activity: #ff7a33;
+    --area-heart: #f0618f;
+    --area-sleep: #8b8bf5;
+    --area-body: #b47be6;
+    --area-workouts: #2cc5b2;
+    --area-mobility: #e2a336;
+    --area-hearing: #4c97ee;
+    --area-nutrition: #5fc470;
   }
 }
 
@@ -98,4 +117,12 @@
   --critical-text: #ef7a6d;
   --accent-soft: rgba(57, 135, 229, 0.16);
   --bubble-user: #2a2a28;
+  --area-activity: #ff7a33;
+  --area-heart: #f0618f;
+  --area-sleep: #8b8bf5;
+  --area-body: #b47be6;
+  --area-workouts: #2cc5b2;
+  --area-mobility: #e2a336;
+  --area-hearing: #4c97ee;
+  --area-nutrition: #5fc470;
 }

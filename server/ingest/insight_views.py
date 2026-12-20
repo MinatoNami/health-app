@@ -14,6 +14,7 @@ seconds, so an unbounded retry loop is a denial of service against yourself.
 """
 
 import logging
+import time
 from datetime import date
 
 from django.core.cache import cache
@@ -29,7 +30,7 @@ from rest_framework.decorators import (
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from . import analytics, correlations, health_analysis, lifestyle, patterns
+from . import analytics, correlations, health_analysis, home, lifestyle, patterns
 from .analytics_views import AUTH, AnalyticsThrottle, _FixedScopeThrottle
 from .auth import owner_of as _owner
 from .llm import client as llm_client
@@ -173,6 +174,42 @@ def anomalies(request):
     return Response({"anomalies": health_analysis.anomalies(as_of=_as_of(request), tz_name=_tz(request))})
 
 
+TODAY_CACHE_SECONDS = 60
+GOALS_GENERATION_KEY = "ingest:goals:generation"
+
+
+def _goals_changed():
+    cache.set(GOALS_GENERATION_KEY, time.time(), None)
+
+
+@api_view(["GET"])
+@authentication_classes(AUTH)
+@permission_classes([IsAuthenticated])
+@throttle_classes([AnalyticsThrottle])
+def today(request):
+    """The home screen: today so far, highlights, and each area's latest."""
+    tz_name = _tz(request)
+    # The goal generation is part of the key, so a goal set a moment ago is on
+    # the ring the next time the screen loads rather than a minute later.
+    key = f"ingest:today:v1:{cache.get(GOALS_GENERATION_KEY, 0)}:{tz_name or 'default'}"
+    if request.query_params.get("fresh") != "1":
+        cached = cache.get(key)
+        if cached is not None:
+            return Response({**cached, "cached": True})
+    payload = home.today_summary(tz_name=tz_name)
+    cache.set(key, payload, TODAY_CACHE_SECONDS)
+    return Response({**payload, "cached": False})
+
+
+@api_view(["GET"])
+@authentication_classes(AUTH)
+@permission_classes([IsAuthenticated])
+@throttle_classes([AnalyticsThrottle])
+def browse(request):
+    """Every metric on record, grouped by area of health."""
+    return Response(home.browse())
+
+
 @api_view(["GET"])
 @authentication_classes(AUTH)
 @permission_classes([IsAuthenticated])
@@ -298,6 +335,7 @@ def goals(request):
             "owner": _owner(request),
         },
     )
+    _goals_changed()
     return Response(_goal_payload(goal, tz_name), status=status.HTTP_200_OK)
 
 
@@ -309,6 +347,7 @@ def goal_detail(request, goal_id: int):
     deleted, _ = Goal.objects.filter(pk=goal_id).delete()
     if not deleted:
         return Response({"detail": "no such goal"}, status=status.HTTP_404_NOT_FOUND)
+    _goals_changed()
     return Response({"status": "deleted"})
 
 

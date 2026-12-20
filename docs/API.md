@@ -43,6 +43,8 @@ name) and most take `as_of`.
 | GET | `/v1/analysis/correlations` | session/bearer | Pre-registered pairs, Holm-corrected |
 | GET | `/v1/analysis/patterns` | session/bearer | Weekend and weekday rhythms |
 | GET | `/v1/analysis/lifestyle` | session/bearer | Overnight vitals, sleep regularity, weekly activity, daylight, cardio fitness — each `null` without data |
+| GET | `/v1/analysis/today` | session/bearer | The home screen: today's rings, highlights, latest heart/body readings, sleep, workouts |
+| GET | `/v1/analysis/browse` | session/bearer | The metric catalog grouped by area of health |
 | GET/POST | `/v1/analysis/goals` | session/bearer | Targets and measured progress |
 | DELETE | `/v1/analysis/goals/<id>` | session/bearer | Remove a goal |
 
@@ -52,9 +54,56 @@ name) and most take `as_of`.
 |---|---|---|---|
 | GET | `/v1/analytics/overview` | session/bearer | KPIs + headline charts |
 | GET | `/v1/analytics/metrics` | session/bearer | Metric catalog |
-| GET | `/v1/analytics/series` | session/bearer | Daily series for one metric |
+| GET | `/v1/analytics/series` | session/bearer | Daily series for one metric (`sleep_analysis` returns hours asleep per night) |
 | GET | `/v1/export/summary` | session/bearer | Row counts for an export |
 | GET | `/v1/export/records.csv` | session/bearer | Streaming CSV export |
+
+### Home screen
+
+`GET /v1/analysis/today` takes `tz` and `fresh`. It is cached for 60 seconds;
+the cache key includes a goals generation that saving or deleting a goal bumps,
+so a goal set a moment ago is on the next response. `fresh=1` skips the cache.
+The payload says which it was with `"cached": true|false`.
+
+```
+{
+  "date", "generated_at", "timezone", "note",
+  "activity": {
+    "rings": [ { metric_slug, label, unit, value, typical, goal, target,
+                 target_basis: "goal" | "typical" | null, progress,
+                 week: [ {date, value|null} x7 ] } ],   // steps, active energy, exercise
+    "also":  [ ...same shape... ]                          // distance (km), flights, daylight
+  },
+  "highlights": [ { metric_slug, tone: "good"|"attention"|"neutral",
+                    direction: "up"|"down", title, detail, change_pct } ],   // at most 4
+  "heart": [ vital ], "body": [ vital ],
+  "sleep": null | { status: "recent"|"stopped", last_recorded, days_since,
+                    last_night: {date, hours, is_last_night} | null,
+                    average_hours, nights: [ {date, value|null} x7 ] },
+  "workouts": { this_week: {count, minutes}, last_28_days: {count, minutes, per_week},
+                by_activity, recent },
+  "stopped": [ { metric_slug, label, last_recorded, days_since, hint } ]
+}
+```
+
+A `vital` is `{ metric_slug, label, unit, decimals, direction, value, date,
+days_ago, stale, usual_low, usual_high, status: "usual"|"above"|"below"|"learning",
+change_30d, spark: [ {date, value} ] }`. `value` of a ring is today so far;
+`typical` is null until there are 7 complete days; `usual_*` are null while
+`status` is `learning`. Percent metrics are already percentages. How each is
+decided: [ANALYSIS.md](ANALYSIS.md#the-home-screen).
+
+`GET /v1/analysis/browse` takes no parameters and returns
+`{ "categories": [ { key, label, metrics: [ ...catalog entries as in
+/v1/analytics/metrics... ] } ] }`, in the order activity, heart, sleep, body,
+workouts, mobility, hearing, nutrition, other, omitting empty areas.
+Characteristics, workouts and category events are left out — there is no daily
+number to chart. `sleep_analysis` is listed as hours (`unit: "h"`,
+`allowed_aggs: ["sum"]`).
+
+**Sleep in `/v1/analytics/series`.** A sleep row's value is a stage code, so
+averaging it means nothing. `metric=sleep_analysis` returns hours asleep per
+night, bucketed by the morning it ends, whatever `agg` is sent.
 
 ---
 

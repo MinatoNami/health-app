@@ -15,6 +15,7 @@ const props = defineProps({
   unit: { type: String, default: '' },
   cumulative: { type: Boolean, default: false },
   refreshing: { type: Boolean, default: false },
+  height: { type: Number, default: 190 },
 })
 
 const showTable = ref(false)
@@ -53,7 +54,7 @@ function fmt(v) {
     <div class="card-head">
       <h3 class="card-title">{{ title }}</h3>
       <div class="spacer" />
-      <button class="linkbtn" @click="showTable = !showTable">
+      <button class="linkbtn" @click.stop="showTable = !showTable" @keydown.enter.stop>
         {{ showTable ? 'Chart' : 'Table' }}
       </button>
     </div>
@@ -84,8 +85,8 @@ function fmt(v) {
         </table>
       </div>
 
-      <ColumnChart v-else-if="cumulative" :points="points" :unit="displayUnit" />
-      <LineChart v-else :points="points" :unit="displayUnit" />
+      <ColumnChart v-else-if="cumulative" :points="points" :unit="displayUnit" :height="height" />
+      <LineChart v-else :points="points" :unit="displayUnit" :height="height" />
     </div>
   </section>
 </template>

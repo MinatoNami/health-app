@@ -110,9 +110,13 @@ def series(request):
         catalog = {m["metric_slug"]: m for m in analytics.metric_catalog()}
         agg = catalog.get(metric, {}).get("default_agg", "avg")
 
-    payload = analytics.daily_series(
-        metric, start, end, agg, tz_name=analytics.canonical_tz(request.query_params.get("tz"))
-    )
+    tz_name = analytics.canonical_tz(request.query_params.get("tz"))
+    if metric == "sleep_analysis":
+        # A sleep row's value is a stage code; the night's length is in the
+        # stage durations. Same path the overview chart takes.
+        payload = analytics.sleep_hours(start, end, tz_name)
+    else:
+        payload = analytics.daily_series(metric, start, end, agg, tz_name=tz_name)
     payload["from"] = start_date.isoformat()
     payload["to"] = end_date.isoformat()
     return Response(payload)

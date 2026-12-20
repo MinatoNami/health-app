@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Four tabs: Today, Insights, Trends, Data.
+/// Four tabs: Today, Insights, Browse, Data.
 ///
 /// It was five, and three of them — Metrics, Server, Settings — all answered
 /// the same question: is the machine working. That is a lot of the app's
@@ -106,9 +106,9 @@ struct RootView: View {
             InsightsView()
                 .tabItem { Label("Insights", systemImage: "sparkles") }
                 .tag(AppServices.Tab.insights)
-            TrendsView()
-                .tabItem { Label("Trends", systemImage: "chart.bar") }
-                .tag(AppServices.Tab.trends)
+            BrowseView()
+                .tabItem { Label("Browse", systemImage: "square.grid.2x2") }
+                .tag(AppServices.Tab.browse)
             DataView()
                 .tabItem { Label("Data", systemImage: "gearshape") }
                 .tag(AppServices.Tab.data)
