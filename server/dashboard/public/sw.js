@@ -2,28 +2,83 @@
 //
 // It exists so the dashboard can be installed as an app and opens to its own
 // shell when the tailnet is unreachable. It caches the app shell only — never
-// health data. Every API and admin request goes straight to the network and is
-// never written to Cache Storage, so signing out or revoking a token leaves
-// nothing readable behind on disk.
+// health data. Only an allowlist of shell URLs (the page, hashed build output,
+// icons and the manifest) is ever read from or written to Cache Storage; every
+// other request, including the API and admin and any encoded spelling of them,
+// goes straight to the network. Signing out or revoking a token therefore
+// leaves nothing readable behind on disk.
 //
 // Copied verbatim from public/ into the build, so it cannot read Vite's base:
 // the scope it was registered with (/health-app/) is the source of truth.
 
-const VERSION = 'v1'
+const VERSION = 'v2'
 const CACHE = `health-dashboard-${VERSION}`
 const SCOPE = new URL(self.registration.scope)
 const BASE = SCOPE.pathname // "/health-app/"
 const SHELL = `${BASE}index.html`
 
-// Paths under the scope that must never be served from, or stored in, a cache.
-const NETWORK_ONLY = [`${BASE}v1/`, `${BASE}admin/`, `${BASE}static/`]
+// What may be cached, matched against the raw (still percent-encoded) path. The
+// character classes exclude "%" and "/" on purpose: nginx decodes the path
+// before routing, so /health-app/%61dmin/ reaches Django, and it must not match
+// here. Anything that matches nothing is not intercepted at all.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const ASSET_RE = new RegExp(`^${escapeRe(BASE)}assets/[A-Za-z0-9._-]+$`)
+const STATIC_RE = new RegExp(
+  `^${escapeRe(BASE)}(favicon\\.svg|manifest\\.json|apple-touch-icon\\.png|icons/[A-Za-z0-9._-]+\\.png)$`,
+)
+
+// The cache key for a path, or null when the path must never be cached.
+function keyFor(pathname) {
+  if (pathname === BASE || pathname === SHELL) return SHELL
+  if (ASSET_RE.test(pathname) || STATIC_RE.test(pathname)) return pathname
+  return null
+}
+
+// A response is stored only if it is a plain, same-origin 200 for the URL that
+// was asked for: no redirect (a login bounce would otherwise be stored as the
+// shell), and the shell must really be HTML.
+function storable(res, key) {
+  if (!res.ok || res.redirected || res.type !== 'basic') return false
+  if (keyFor(new URL(res.url).pathname) !== key) return false
+  if (key === SHELL) return (res.headers.get('content-type') || '').includes('text/html')
+  return true
+}
+
+function put(key, res) {
+  return caches.open(CACHE).then((c) => c.put(key, res))
+}
+
+// Fetch, and store a good response. The write is tied to the event so the
+// worker is not stopped before it lands; a failed write never breaks the page.
+function fetchAndStore(event, req, key) {
+  return fetch(req).then((res) => {
+    if (storable(res, key)) event.waitUntil(put(key, res.clone()).catch(() => {}))
+    return res
+  })
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => cache.addAll([SHELL, `${BASE}favicon.svg`, `${BASE}manifest.json`]))
-      .then(() => self.skipWaiting()),
-  )
+  // The worker registers after the page has loaded, so the page's own scripts
+  // and styles never pass through fetch(); precache.json (written by the build)
+  // names them so a first visit is fully usable offline.
+  event.waitUntil((async () => {
+    const list = await fetch(`${BASE}precache.json`, { cache: 'reload' }).then((r) => {
+      if (!r.ok) throw new Error(`precache.json: ${r.status}`)
+      return r.json()
+    })
+    const keys = new Set([SHELL])
+    for (const f of list) {
+      const key = keyFor(`${BASE}${f}`)
+      if (key) keys.add(key)
+    }
+    const cache = await caches.open(CACHE)
+    await Promise.all([...keys].map(async (key) => {
+      const res = await fetch(key, { cache: 'reload' })
+      if (!storable(res, key)) throw new Error(`not cacheable: ${key}`)
+      await cache.put(key, res)
+    }))
+    await self.skipWaiting()
+  })())
 })
 
 self.addEventListener('activate', (event) => {
@@ -40,53 +95,28 @@ self.addEventListener('fetch', (event) => {
   const req = event.request
   if (req.method !== 'GET') return
   const url = new URL(req.url)
-  if (url.origin !== SCOPE.origin || !url.pathname.startsWith(BASE)) return
-  if (NETWORK_ONLY.some((p) => url.pathname.startsWith(p))) return
+  if (url.origin !== SCOPE.origin) return
+  const key = keyFor(url.pathname)
+  if (!key) return // not on the allowlist: the browser handles it, nothing is cached
 
   // Pages: always try the network so a redeploy shows up on the next open,
   // and fall back to the cached shell only when the server can't be reached.
   if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone()
-            caches.open(CACHE).then((c) => c.put(SHELL, copy))
-          }
-          return res
-        })
-        .catch(() => caches.match(SHELL)),
-    )
+    event.respondWith(fetchAndStore(event, req, key).catch(() => caches.match(SHELL)))
     return
   }
 
   // Hashed build output never changes under the same name: cache first.
-  if (url.pathname.startsWith(`${BASE}assets/`)) {
-    event.respondWith(
-      caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-        if (res.ok) {
-          const copy = res.clone()
-          caches.open(CACHE).then((c) => c.put(req, copy))
-        }
-        return res
-      })),
-    )
+  if (ASSET_RE.test(url.pathname)) {
+    event.respondWith(caches.match(key).then((hit) => hit || fetchAndStore(event, req, key)))
     return
   }
 
   // Icons, favicon, manifest: serve the cached copy, refresh it behind.
-  event.respondWith(
-    caches.match(req).then((hit) => {
-      const net = fetch(req).then((res) => {
-        if (res.ok) {
-          const copy = res.clone()
-          caches.open(CACHE).then((c) => c.put(req, copy))
-        }
-        return res
-      })
-      if (!hit) return net
-      net.catch(() => {}) // offline: the cached copy is enough
-      return hit
-    }),
-  )
+  event.respondWith(caches.match(key).then((hit) => {
+    const net = fetchAndStore(event, req, key)
+    if (!hit) return net
+    event.waitUntil(net.catch(() => {})) // offline: the cached copy is enough
+    return hit
+  }))
 })
