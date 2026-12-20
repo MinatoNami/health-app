@@ -465,6 +465,25 @@ bakes its prefix into every asset URL, so a mismatch gives you the shell and two
 404s. Its API calls are deliberately *not* prefixed — they stay root-absolute on
 `/v1/`, the same routes the iOS app uses. See [Ports](#ports).
 
+**It installs as an app (PWA).** In Chrome or Edge, use the install icon in the
+address bar; in Safari, File → Add to Dock. It opens in its own window, and only
+works while the machine is on the tailnet. `public/manifest.json` (named `.json`
+because the gateway's nginx has no MIME type for `.webmanifest`) and
+`public/sw.js` are copied into the build as they are. The service worker caches
+an allowlist only: the page, `assets/*`, the icons, favicon and manifest.
+Anything else (`/v1/`, `/admin/`, `/static/`, and any percent-encoded spelling of
+them) is never intercepted or cached, so no health data is written to disk; a
+response is stored only if it is a non-redirected, same-origin 200 for the URL
+asked (the shell must be HTML). The build writes `precache.json` (hashed assets
+plus `public/` files), which the worker fetches on install, so even a first
+visit opens fully offline. Pages are fetched network-first, so a deploy shows up
+on the next open, and cache writes are held open with `event.waitUntil`. Bump
+`VERSION` in `sw.js` only if you need to throw away every installed copy's
+cache (it is `v2` since the allowlist change). `npm test` in `dashboard/`
+runs the worker's tests with Node's built-in runner. Icons are rendered
+from `favicon.svg`; the maskable and apple-touch ones drop its rounded corners,
+because the platform applies its own mask.
+
 Five views: **Overview** (KPI tiles and headline charts), **Insights** (chats
 down the left, the conversation in the middle, the measured week on the right),
 **Explore** (any metric, any valid aggregation), **Export** (pick metrics and a
