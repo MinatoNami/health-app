@@ -217,6 +217,27 @@ test('install succeeds when every asset the shell references is listed', async (
   assert.deepEqual(sw.cached().sort(), [`${BASE}assets/index-new.js`, `${BASE}index.html`])
 })
 
+test('install rejects when a listed asset is answered with the HTML fallback at its own URL', async () => {
+  const sw = setup((p) => {
+    if (p === `${BASE}precache.json`) { const r = res(p); r.body = ['assets/index-new.js']; return r }
+    const r = res(p) // 200 text/html for every path, as vite preview does for a missing file
+    if (p.endsWith('index.html')) r.html = `<script src="${BASE}assets/index-new.js"></script>`
+    return r
+  })
+  const { waits } = sw.dispatch('install')
+  await assert.rejects(Promise.all(waits), /not cacheable/)
+  assert.deepEqual(sw.cached(), [])
+})
+
+test('a runtime asset request answered with HTML is returned but never cached', async () => {
+  const path = `${BASE}assets/gone.js`
+  const sw = setup(() => res(path)) // text/html
+  const { responded, waits } = sw.dispatch('fetch', { request: sw.request(path, 'no-cors') })
+  await responded
+  await Promise.all(waits)
+  assert.deepEqual(sw.cached(), [])
+})
+
 test('install fails (and retries later) if a precached file is missing', async () => {
   const sw = setup((p) => {
     if (p === `${BASE}precache.json`) { const r = res(p); r.body = ['assets/x.js']; return r }

@@ -40,8 +40,10 @@ function keyFor(pathname) {
 function storable(res, key) {
   if (!res.ok || res.redirected || res.type !== 'basic') return false
   if (keyFor(new URL(res.url).pathname) !== key) return false
-  if (key === SHELL) return (res.headers.get('content-type') || '').includes('text/html')
-  return true
+  const isHtml = (res.headers.get('content-type') || '').includes('text/html')
+  // Only the shell is HTML. A SPA fallback (a missing /assets/ file answered with
+  // index.html at the same URL) must not be stored as a script or icon.
+  return key === SHELL ? isHtml : !isHtml
 }
 
 function put(key, res) {
