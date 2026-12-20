@@ -161,6 +161,16 @@ final class AppServices: ObservableObject {
     /// "Ask about this" row elsewhere. Cleared once it has been placed.
     @Published var draftQuestion: String?
 
+    /// The area Browse should open on, from a "Show all" elsewhere. Cleared by
+    /// Browse once it has moved there.
+    @Published var browseArea: String?
+
+    /// Browse, on one area of health.
+    func browse(area: String) {
+        browseArea = area
+        selectedTab = .browse
+    }
+
     /// Data tab, Settings pushed.
     func openSettings() {
         selectedTab = .data
@@ -226,7 +236,7 @@ final class AppServices: ObservableObject {
         /// machine working", and three of five tab slots is too much of the
         /// cheapest-to-reach real estate in the app to spend on plumbing. They
         /// live under `data` now.
-        case today, insights, trends, data
+        case today, insights, browse, data
     }
 
     init() {
@@ -315,7 +325,7 @@ final class AppServices: ObservableObject {
         refreshWork = Task { [weak self] in
             guard let self, self.syncEngine.isSignedIn else { return }
             await self.syncEngine.refreshSnapshot()
-            await self.syncEngine.refreshTrends()
+            await self.syncEngine.refreshBrowse()
             self.refreshedAt = Date()
         }
 
@@ -402,7 +412,7 @@ final class AppServices: ObservableObject {
         refreshWork = Task { [weak self] in
             guard let self else { return }
             await self.syncEngine.refreshSnapshot()
-            await self.syncEngine.refreshTrends()
+            await self.syncEngine.refreshBrowse()
             self.refreshedAt = Date()
             self.refreshWork = nil
         }

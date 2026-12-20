@@ -10,6 +10,11 @@ struct TrendChart: View {
     let title: String
     let series: ServerStatus.Series
     let style: Style
+    /// Plot height. 74 is the summary size; a metric's own screen draws taller,
+    /// with axes, because there the shape *and* the values are the content.
+    let height: CGFloat
+    let showsAxes: Bool
+    let tint: Color
 
     enum Style { case bars, line }
 
@@ -34,10 +39,16 @@ struct TrendChart: View {
     /// Runs one day long, which a line alone would not draw at all.
     private let loners: Set<String>
 
-    init(title: String, series: ServerStatus.Series, style: Style) {
+    init(
+        title: String, series: ServerStatus.Series, style: Style,
+        height: CGFloat = 74, showsAxes: Bool = false, tint: Color = Ink.measured
+    ) {
         self.title = title
         self.series = series
         self.style = style
+        self.height = height
+        self.showsAxes = showsAxes
+        self.tint = tint
         let drawable = series.points.filter { $0.parsedDay != nil }
         self.points = drawable
         self.domain = Self.domain(for: drawable, style: style)
@@ -92,12 +103,12 @@ struct TrendChart: View {
                 Text("No data in this range")
                     .scaledFont(12.5)
                     .foregroundStyle(Ink.faint)
-                    .frame(maxWidth: .infinity, minHeight: 74)
+                    .frame(maxWidth: .infinity, minHeight: height)
             } else {
                 chart
-                    .frame(height: 74)
-                    .chartXAxis(.hidden)
-                    .chartYAxis(.hidden)
+                    .frame(height: height)
+                    .chartXAxis(showsAxes ? .automatic : .hidden)
+                    .chartYAxis(showsAxes ? .automatic : .hidden)
                     .accessibilityLabel(accessibilitySummary)
             }
         }
@@ -123,7 +134,7 @@ struct TrendChart: View {
                     x: .value("Day", point.day, unit: .day),
                     y: .value(title, point.value)
                 )
-                .foregroundStyle(Ink.measured.gradient)
+                .foregroundStyle(tint.gradient)
                 .cornerRadius(2)
             case .line:
                 // yStart pinned to the domain floor, not left to default to
@@ -136,7 +147,7 @@ struct TrendChart: View {
                     yEnd: .value(title, point.value),
                     series: .value("Run", runs[point.id] ?? 0)
                 )
-                .foregroundStyle(Ink.measured.opacity(0.12).gradient)
+                .foregroundStyle(tint.opacity(0.12).gradient)
                 .interpolationMethod(.monotone)
 
                 LineMark(
@@ -144,7 +155,7 @@ struct TrendChart: View {
                     y: .value(title, point.value),
                     series: .value("Run", runs[point.id] ?? 0)
                 )
-                .foregroundStyle(Ink.measured)
+                .foregroundStyle(tint)
                 .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 .interpolationMethod(.monotone)
 
@@ -153,7 +164,7 @@ struct TrendChart: View {
                         x: .value("Day", point.day),
                         y: .value(title, point.value)
                     )
-                    .foregroundStyle(Ink.measured)
+                    .foregroundStyle(tint)
                     .symbolSize(24)
                 }
             }

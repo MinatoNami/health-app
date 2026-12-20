@@ -537,6 +537,43 @@ final class HTTPSink: ExportSink {
         )
     }
 
+    /// The home screen: today so far, the week's highlights, the latest heart
+    /// and body readings, sleep and workouts. Computed entirely server-side and
+    /// cut on the phone's clock. `fresh` skips the server's short cache, which
+    /// is what a deliberate pull-to-refresh asks for.
+    func fetchToday(fresh: Bool = false) async -> Result<TodaySummary, Error> {
+        var query = [URLQueryItem(name: "tz", value: TimeZone.current.identifier)]
+        if fresh { query.append(URLQueryItem(name: "fresh", value: "1")) }
+        return await fetch(
+            configuration.apiEndpoint("/v1/analysis/today", query: query),
+            as: TodaySummary.self,
+            timeout: 20
+        )
+    }
+
+    /// Every metric on record, grouped by area of health.
+    func fetchBrowse() async -> Result<BrowseCatalog, Error> {
+        await fetch(configuration.apiEndpoint("/v1/analysis/browse"), as: BrowseCatalog.self, timeout: 20)
+    }
+
+    /// One metric's daily points between two calendar days, inclusive.
+    func fetchSeries(metric: String, agg: String?, from: Date, to: Date) async -> Result<SeriesResponse, Error> {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        var query = [
+            URLQueryItem(name: "metric", value: metric),
+            URLQueryItem(name: "from", value: formatter.string(from: from)),
+            URLQueryItem(name: "to", value: formatter.string(from: to)),
+            URLQueryItem(name: "tz", value: TimeZone.current.identifier),
+        ]
+        if let agg, !agg.isEmpty { query.append(URLQueryItem(name: "agg", value: agg)) }
+        return await fetch(
+            configuration.apiEndpoint("/v1/analytics/series", query: query),
+            as: SeriesResponse.self
+        )
+    }
+
     func fetchInsightStatus() async -> Result<InsightStatus, Error> {
         await fetch(configuration.apiEndpoint("/v1/insights/status"), as: InsightStatus.self, timeout: 15)
     }

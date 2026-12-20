@@ -888,22 +888,6 @@ final class SyncEngine: ObservableObject {
     @Published private(set) var serverStatusError: String?
     @Published private(set) var isLoadingServerStatus = false
 
-    /// Daily series behind the Status tab's charts.
-    @Published private(set) var trends: AnalyticsOverview?
-
-    func refreshTrends() async {
-        guard settings.sink.endpoint != nil, isSignedIn else { return }
-        let sink = HTTPSink(configuration: settings.sink)
-        if case .success(let overview) = await sink.fetchOverview() {
-            trends = overview
-            saveCachedViews()
-        }
-        // Deliberately silent on failure: the charts are a nicety, and the
-        // Server tab already surfaces connection problems properly. Throwing an
-        // error banner onto the main screen for a decorative fetch would train
-        // people to ignore the banner that matters.
-    }
-
     // MARK: - Insights
 
     /// The deterministic analysis, and the last generated explanation of it.
@@ -919,6 +903,16 @@ final class SyncEngine: ObservableObject {
     /// for the same reason the insight is: a failure here should cost these
     /// cards, not the week's figures above them.
     @Published private(set) var lifestyle: LifestyleSignals?
+    /// The home screen, from `/v1/analysis/today`. Fetched beside the snapshot
+    /// and kept apart from it for the same reason: a failure here costs these
+    /// cards, not the week's figures.
+    @Published private(set) var today: TodaySummary?
+    /// True when the server answered 404 for `today` — it predates the home
+    /// screen. Today then says so instead of drawing an empty page.
+    @Published private(set) var todayUnsupported = false
+    /// Every metric on record, by area of health, for the Browse tab.
+    @Published private(set) var browse: BrowseCatalog?
+    @Published private(set) var browseError: String?
     @Published private(set) var insightError: String?
     @Published private(set) var insightStatus: InsightStatus?
     @Published private(set) var isAsking = false
@@ -975,10 +969,11 @@ final class SyncEngine: ObservableObject {
     /// last time immediately, and correct it when the network answers.
     struct CachedViews: Codable {
         var snapshot: HealthSnapshot?
-        var trends: AnalyticsOverview?
         var insightStatus: InsightStatus?
         /// Optional, so a cache written before this existed still decodes.
         var lifestyle: LifestyleSignals?
+        var today: TodaySummary?
+        var browse: BrowseCatalog?
         var savedAt: Date?
     }
 
@@ -995,9 +990,10 @@ final class SyncEngine: ObservableObject {
         let store = viewCache
         let cached = await Task.detached(priority: .userInitiated) { store.value }.value
         if snapshot == nil { snapshot = cached.snapshot }
-        if trends == nil { trends = cached.trends }
         if insightStatus == nil { insightStatus = cached.insightStatus }
         if lifestyle == nil { lifestyle = cached.lifestyle }
+        if today == nil { today = cached.today }
+        if browse == nil { browse = cached.browse }
         cachedAt = cached.savedAt
 
         // The conversation that was on screen last time is deliberately *not*
@@ -1010,20 +1006,33 @@ final class SyncEngine: ObservableObject {
 
     private func saveCachedViews() {
         let payload = CachedViews(
-            snapshot: snapshot, trends: trends, insightStatus: insightStatus,
-            lifestyle: lifestyle, savedAt: Date()
+            snapshot: snapshot, insightStatus: insightStatus,
+            lifestyle: lifestyle, today: today, browse: browse, savedAt: Date()
         )
         cachedAt = payload.savedAt
         let store = viewCache
         Task { await store.mutateOffMain { $0 = payload } }
     }
 
-    func refreshSnapshot() async {
+    func refreshSnapshot(fresh: Bool = false) async {
         guard settings.sink.endpoint != nil, isSignedIn else {
             snapshotError = "Sign in under Data → Account, brief & diagnostics to see your summary."
             return
         }
         let sink = HTTPSink(configuration: settings.sink)
+        // First: it is what the home screen leads with.
+        switch await sink.fetchToday(fresh: fresh) {
+        case .success(let value):
+            today = value
+            todayUnsupported = false
+        case .failure(let error):
+            // A server older than the home screen answers 404. Anything else
+            // keeps the previous reading, like the snapshot does.
+            if case SinkError.permanent(let status, _) = error, status == 404 {
+                todayUnsupported = true
+                today = nil
+            }
+        }
         switch await sink.fetchSnapshot() {
         case .success(let value):
             snapshot = value
@@ -1043,6 +1052,34 @@ final class SyncEngine: ObservableObject {
             insightStatus = status
         }
         saveCachedViews()
+    }
+
+    /// The Browse tab's catalog. Silent on failure beyond `browseError`, which
+    /// the tab shows only when it has nothing cached to show instead.
+    func refreshBrowse() async {
+        guard settings.sink.endpoint != nil, isSignedIn else { return }
+        let sink = HTTPSink(configuration: settings.sink)
+        switch await sink.fetchBrowse() {
+        case .success(let value):
+            browse = value
+            browseError = nil
+            saveCachedViews()
+        case .failure(let error):
+            if case SinkError.permanent(let status, _) = error, status == 404 {
+                browseError = "Your server needs an update to browse by area of health."
+            } else {
+                browseError = error.localizedDescription
+            }
+        }
+    }
+
+    /// One metric's daily points for the last `days` days, today included.
+    /// Not cached: it is fetched on demand for the screen that asked.
+    func fetchSeries(metric: String, agg: String?, days: Int) async -> Result<SeriesResponse, Error> {
+        guard settings.sink.endpoint != nil, isSignedIn else { return .failure(SinkError.notConfigured) }
+        let to = Date()
+        let from = Calendar.current.date(byAdding: .day, value: -(days - 1), to: to) ?? to
+        return await HTTPSink(configuration: settings.sink).fetchSeries(metric: metric, agg: agg, from: from, to: to)
     }
 
     func ask(_ question: String, context: String = "", remember: Bool = true) async {

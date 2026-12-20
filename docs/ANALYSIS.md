@@ -302,6 +302,47 @@ series and the quality report alike.
 
 ---
 
+## The home screen
+
+`home.py` is a presentation of numbers the rest of the layer already computes,
+not a second analysis. The first screen of a health app should say how today is
+going, what the latest readings are, and whether anything needs attention — so
+that is what it assembles, in that order.
+
+- **Today is partial and never averaged in.** The ring's value is today so far.
+  Everything it is compared with — the typical day, a usual range — is built
+  from complete days only.
+- **Typical day** is the median of the last 28 complete days, and needs 7. With
+  fewer there is no typical day, no target and no progress: a "usual" built from
+  three days is just those three days.
+- **Ring target** is the daily goal if one is set, otherwise the typical day.
+  The payload says which (`target_basis`), so the screen can say "of your goal"
+  or "of your usual day" and never presents a habit as an aim. Weekly goals do
+  not set a daily target.
+- **Usual range** for a heart or body reading is the 10th–90th percentile of
+  the readings before the latest one (within the last 56 days), so a reading is
+  never judged against a range it helped set. It needs 7 readings, else the
+  status is `learning`. A reading is `above`/`below` only beyond the range plus
+  half a displayed unit, so 58.4 against a range ending at 58 is "usual". A
+  reading older than 14 days is marked `stale`.
+- **Highlights** reuse `compare_to_baseline`'s "notable" verdict and its
+  confidence gates; nothing new is graded. They are phrased server-side — "Steps
+  are up 30% this week", "Resting heart rate is down 3 bpm this week" — so the
+  phone and the dashboard say the same sentence. Daily totals are said in
+  percent, readings in their own unit. Tone follows each metric's direction
+  (lower resting heart rate is `good`; weight is `neutral`).
+- **Stopped tracking** is one line per watched metric: sleep after 4 days
+  without data, resting heart rate and steps likewise, weight only after 21
+  because people weigh themselves occasionally.
+- **Distance** is stored in metres by default and in km where the phone was told
+  to prefer them; the unit is read from the rows and the value shown in km.
+
+`browse()` files every metric under an area (activity, heart, sleep, body,
+workouts, mobility, hearing, nutrition, other) by slug, so a new HealthKit type
+lands in Other rather than vanishing.
+
+---
+
 ## Safety
 
 Rules, before and after the model, because a language model asked "is 105 bpm

@@ -113,6 +113,10 @@ export const api = {
   correlations: (params = {}) => request(`/v1/analysis/correlations?${tzq(params)}`),
   patterns: (params = {}) => request(`/v1/analysis/patterns?${tzq(params)}`),
   anomalies: (params = {}) => request(`/v1/analysis/anomalies?${tzq(params)}`),
+  // The home screen in one payload: today so far, the week's highlights, and
+  // the latest reading in each area. And the catalog grouped by area.
+  today: (params = {}) => request(`/v1/analysis/today?${tzq(params)}`),
+  browse: () => request('/v1/analysis/browse'),
   lifestyle: (params = {}) => request(`/v1/analysis/lifestyle?${tzq(params)}`),
   goals: () => request('/v1/analysis/goals'),
   saveGoal: (body) =>

@@ -1,8 +1,8 @@
 {
   "id": "/health-app/",
-  "name": "Health Dashboard",
+  "name": "Health",
   "short_name": "Health",
-  "description": "Your HealthExporter data: overview, insights, explore and export.",
+  "description": "Your health data: today, every measurement by area, and answers from your own record.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

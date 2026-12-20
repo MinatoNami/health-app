@@ -81,41 +81,8 @@ onMounted(load)
          the size of the page. -->
     <div class="col">
     <section class="card">
-      <h3>Insights</h3>
-      <dl>
-        <dt>Processed</dt>
-        <!-- Switched off and unreachable are different states: one is a
-             choice, the other a laptop that is asleep. Only the second is a
-             warning. -->
-        <dd :class="{ warn: status?.enabled && !status.reachable }">
-          {{
-            status?.reachable
-              ? status.destination?.description
-              : status && !status.enabled
-                ? 'Switched off on this server'
-                : 'Model unreachable'
-          }}
-          <!-- The detail explains an outage. When the model is simply off it
-               only restates the line above. -->
-          <span v-if="status?.detail && status.enabled" class="muted">{{ status.detail }}</span>
-        </dd>
-
-        <dt>Model</dt>
-        <dd>{{ status?.model || '—' }}</dd>
-
-        <dt>Questions kept</dt>
-        <dd>
-          {{ status?.retention_days ?? 30 }} days, then deleted
-          <button class="linkbtn" @click="forget">Delete now</button>
-        </dd>
-
-        <dt>Third parties</dt>
-        <dd>None. Nothing leaves your tailnet.</dd>
-      </dl>
-    </section>
-
-    <section class="card">
-      <h3>Goals</h3>
+      <h3>Your goals</h3>
+      <p class="card-sub">A daily goal fills the matching ring on Today. Without one, the ring measures against your usual day.</p>
       <div v-if="goals.length" class="goals">
         <div v-for="goal in goals" :key="goal.id" class="goal">
           <div>
@@ -148,6 +115,40 @@ onMounted(load)
         />
         <button class="btn secondary" type="submit">Set goal</button>
       </form>
+    </section>
+
+    <section class="card">
+      <h3>Ask</h3>
+      <dl>
+        <dt>Processed</dt>
+        <!-- Switched off and unreachable are different states: one is a
+             choice, the other a laptop that is asleep. Only the second is a
+             warning. -->
+        <dd :class="{ warn: status?.enabled && !status.reachable }">
+          {{
+            status?.reachable
+              ? status.destination?.description
+              : status && !status.enabled
+                ? 'Switched off on this server'
+                : 'Model unreachable'
+          }}
+          <!-- The detail explains an outage. When the model is simply off it
+               only restates the line above. -->
+          <span v-if="status?.detail && status.enabled" class="muted">{{ status.detail }}</span>
+        </dd>
+
+        <dt>Model</dt>
+        <dd>{{ status?.model || '—' }}</dd>
+
+        <dt>Questions kept</dt>
+        <dd>
+          {{ status?.retention_days ?? 30 }} days, then deleted
+          <button class="linkbtn" @click="forget">Delete now</button>
+        </dd>
+
+        <dt>Third parties</dt>
+        <dd>None. Nothing leaves your tailnet.</dd>
+      </dl>
     </section>
 
     <section v-if="feedback" class="card">

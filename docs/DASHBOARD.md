@@ -16,20 +16,57 @@ no build-time API host — the dashboard is served by the server it talks to.
 
 ## Views
 
-| View | What it is |
+Four tabs. On phones they are a fixed bar along the bottom, where a thumb
+reaches; on wider screens they sit in the top bar.
+
+| Tab | What it is |
 |---|---|
-| **Overview** | The week's lead, habits & recovery, then charts over the selected range |
-| **Insights** | Chats on the left, the conversation in the middle, the measured week on the right |
-| **Explore** | Any metric, any valid aggregation |
-| **Export** | Pick metrics and a range, see the row count, download CSV |
-| **Settings** | Goals, where processing happens, retention, answer feedback |
+| **Today** | How today is going, your latest numbers, and whether anything needs attention |
+| **Browse** | Every metric, filed by area of health |
+| **Ask** | The chat (formerly Insights), unchanged inside |
+| **Settings** | Goals first, then where processing happens, retention, answer feedback, and "Download your data" |
 
-One filter row sits above everything it scopes — never per-card filters. It is
-hidden on Insights and Settings, where a date control would silently do nothing.
+**Why this shape.** The first screen used to answer "what moved against my
+28-day baseline", in an analyst's vocabulary: coverage, baseline, steady. A
+person opening a health app asks something else — how is today going, what are
+my latest numbers, does anything need attention — and looks for a metric by
+area, not in a 60-item dropdown sorted by sample count. So the first screen
+answers those three questions in order, and finding a metric is a matter of
+picking an area. The numbers underneath are the same; see
+[ANALYSIS.md](ANALYSIS.md#the-home-screen).
 
----
+### Today
 
-## Insights
+- A greeting, then today's activity as three progress rings — steps, active
+  energy, exercise — each against your goal if you set one and otherwise your
+  usual day, with the last 7 days as bars beside it. The ring says which it is.
+- Distance, flights climbed, daylight, and this week's exercise against the
+  150-minute weekly guideline.
+- **This week**: notable changes as plain sentences ("Resting heart rate is
+  down 3 bpm this week"), plus a line for anything that stopped being tracked.
+- **Heart** and **Body** cards: latest value, a sparkline with a band for your
+  usual range, and the status in words (usual, above, below, still learning,
+  or an old reading).
+- Recent workouts.
+- **Sleep**: last night, or a statement that tracking stopped and how to
+  resume it.
+- A link into Ask.
+
+### Browse
+
+Areas — Activity, Heart, Sleep, Body, Workouts, Mobility, Hearing, Nutrition,
+Other — in a side list, or a row of chips on phones. Each area is a grid of
+charts over the chosen range. Metrics with nothing in that range are listed by
+name with when they were last recorded, so "no chart" never looks like "not
+tracked". Opening a metric shows Latest, Average, Lowest and Highest and, for
+non-cumulative metrics only, a choice of daily average, lowest or highest —
+worded that way rather than avg/min/max. A daily total has no "lowest reading",
+so cumulative metrics don't offer the choice.
+
+The range filter appears on Browse and above the download in Settings; Today is
+always today, and Ask has no date to scope.
+
+## Ask
 
 Three columns: the chats you have had, the one you are having, and the numbers
 it is built from.
@@ -52,7 +89,11 @@ list next to a 100px transcript is two unusable things instead of one usable one
 
 Everything explanatory — how the windows are chosen, where processing happens,
 goals, retention — lives in Settings. It is read once; it was costing a
-paragraph a day on Insights.
+paragraph a day on Ask.
+
+**Download your data** is the last section of Settings: pick metrics and a
+range, see the row count, download CSV. It was a tab of its own, used rarely
+enough that it was taking prime navigation space.
 
 ---
 
@@ -74,7 +115,7 @@ labelled "by model" is a table saying nothing.
 dashboard/src/
 ├── main.js               mounts App, imports the stylesheet package
 ├── api.js                every endpoint, one place
-├── App.vue               shell: sign-in, tabs, the range filter
+├── App.vue               shell: sign-in, the four tabs, the range filter
 ├── styles/
 │   ├── index.css         @imports the rest, in cascade order
 │   ├── tokens.css        design tokens, light and dark
@@ -87,11 +128,13 @@ dashboard/src/
 │   ├── ChatMessage.vue   one turn, with its rating controls
 │   ├── ChatSidebar.vue   history, projects, search, row menus
 │   ├── ContextRail.vue   the measured week beside the conversation
-│   ├── LifestyleSignals.vue  last night, sleep regularity, activity, daylight, fitness
+│   ├── ProgressRing.vue, Sparkline.vue, WeekBars.vue   today's rings, the usual-range sparkline, 7-day bars
+│   ├── Icon.vue          the tab and card icons
 │   ├── LineChart.vue, ColumnChart.vue, ChartCard.vue
+│   └── FilterBar.vue, CoverageStrip.vue, Findings.vue
 └── views/
-    ├── InsightsView.vue, OverviewView.vue, ExploreView.vue,
-    └── ExportView.vue, SettingsView.vue
+    ├── TodayView.vue, BrowseView.vue, InsightsView.vue (the Ask tab),
+    └── SettingsView.vue, ExportView.vue (shown at the bottom of Settings)
 ```
 
 ---
@@ -116,6 +159,11 @@ by job: `--status-warning` is a good amber *bar* and scores 1.79:1 as text, so
 `--warning-text` is the one that clears 4.5:1. Never set a caption in a fill
 colour.
 
+**One hue per area, for marks only.** `--area-activity`, `--area-heart`,
+`--area-sleep` and the rest colour rings, bars and lines so an area is
+recognisable at a glance. They are never used for text, and never carry
+meaning alone (see below) — status still has its own tokens.
+
 **One accent carries interaction; everything else is ink.** Status colour is
 reserved for state and stays rare, or the page reads as a traffic light. In a
 metric row only the delta is tinted — colouring the delta, the coverage bar and
@@ -128,6 +176,10 @@ is filled *and* `aria-pressed`.
 ---
 
 ## Charts and today
+
+Charts measure their container's width (a `ResizeObserver`) and draw at that
+size, rather than scaling a fixed 640px viewBox — which made text and strokes
+shrink with the screen and left phones with unreadable axes.
 
 Today is still running, so its point is drawn partial — a faint bar, or a
 hollow end marker with "so far" — rather than hidden or drawn as a whole day.

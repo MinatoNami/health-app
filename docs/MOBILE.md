@@ -15,8 +15,10 @@ uploads NDJSON batches to your own server. Anchored, so a sync sends what
 changed rather than everything. Retries on failure and reconciles against the
 server's coverage report, so a server that silently lost data gets it re-sent.
 
-**Summary.** The server's analysis, rendered: every headline metric over the
-last 7 days against your own preceding 28, with coverage and a confidence grade.
+**Today.** Where the day stands and what your latest readings are, laid out
+from one server payload (`/v1/analysis/today`) so the phone and the dashboard
+say the same thing. The 7-against-28 comparison with its coverage and
+confidence grade is still one tap away on each metric's detail screen.
 
 **Insights.** A conversation about that analysis — see below.
 
@@ -72,9 +74,9 @@ screen behind it.
 
 | Tab | What it is |
 |---|---|
-| **Today** | One measured sentence, what moved, what is steady, what stopped, then last night and the week's habits |
+| **Today** | Today's activity as three rings against your goal or usual day, the week's changes in plain sentences, latest heart and body readings with your usual range, recent workouts, and last night's sleep — or a plain note that tracking stopped |
 | **Insights** | The conversation, chat history, the measured week |
-| **Trends** | One metric over time, with gaps drawn as gaps |
+| **Browse** | Every metric filed under its area of health — Activity, Heart, Sleep, Body, Mobility and so on — each opening its history with latest, average, lowest and highest |
 | **Data** | Sources, server state, and Settings pushed from it |
 
 Four, not five. Metrics, Server and Settings all answered *is the machine

@@ -8,21 +8,40 @@
 }
 .topbar h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
 
-/* Scrolls rather than wraps or overflows: five tabs plus the account controls
-   are wider than a 375px phone, and pushed the page into sideways scrolling. */
-.nav {
-  display: flex; gap: 4px; max-width: 100%;
-  overflow-x: auto; scrollbar-width: none;
-}
-.nav button { flex: none; }
+.nav { display: flex; gap: 4px; }
 .nav button {
-  background: none; border: 0; padding: 7px 13px; border-radius: 8px;
+  display: inline-flex; align-items: center; gap: 7px;
+  background: none; border: 0; padding: 7px 13px; border-radius: 9px;
   font-size: 14px; color: var(--text-secondary);
 }
 .nav button:hover { background: var(--surface-1); color: var(--text-primary); }
 .nav button.active {
   background: var(--surface-1); color: var(--text-primary);
   font-weight: 600; box-shadow: 0 0 0 1px var(--border);
+}
+.nav button.active svg { color: var(--accent); }
+
+.section-title { font-size: 20px; font-weight: 700; letter-spacing: -0.015em; margin: 32px 0 14px; }
+
+/* On a phone the tabs are a bar along the bottom, the way every health app a
+   thumb has met lays them out, and the page keeps clear of it. */
+@media (max-width: 720px) {
+  .app { padding: 16px 14px calc(84px + env(safe-area-inset-bottom)); }
+  .topbar { margin-bottom: 14px; }
+  .topbar .who { display: none; }
+  .nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    justify-content: space-around; gap: 0;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--page) 88%, transparent);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+  }
+  .nav button {
+    flex: 1; flex-direction: column; gap: 2px; padding: 6px 4px;
+    font-size: 11px; min-height: 48px; justify-content: center;
+  }
+  .nav button.active { background: none; box-shadow: none; color: var(--accent); }
 }
 
 /* One filter row above everything it scopes — never per-card filters. */

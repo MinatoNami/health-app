@@ -484,11 +484,11 @@ runs the worker's tests with Node's built-in runner. Icons are rendered
 from `favicon.svg`; the maskable and apple-touch ones drop its rounded corners,
 because the platform applies its own mask.
 
-Five views: **Overview** (KPI tiles and headline charts), **Insights** (chats
-down the left, the conversation in the middle, the measured week on the right),
-**Explore** (any metric, any valid aggregation), **Export** (pick metrics and a
-range, see the row count, download CSV) and **Settings** (goals, where
-processing happens, retention).
+Four tabs: **Today** (the day's rings, this week's highlights, latest heart
+and body readings, sleep), **Browse** (every metric by area of health),
+**Ask** (chats down the left, the conversation in the middle, the measured week
+on the right) and **Settings** (goals, where processing happens, retention,
+and the CSV download).
 
 ### Don't sum raw samples
 
