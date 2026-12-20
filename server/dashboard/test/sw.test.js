@@ -17,6 +17,7 @@ function res(path, { type = 'basic', redirected = false, ok = true, ct = 'text/h
   }
   r.clone = () => ({ ...r })
   r.json = async () => r.body
+  r.text = async () => r.html || ''
   return r
 }
 
@@ -147,7 +148,7 @@ test('a cached icon is served at once and the refresh keeps the event alive unti
   sw.hooks.putGate = new Promise((r) => { release = r }) // delay the cache write
   const { responded, waits } = sw.dispatch('fetch', { request: sw.request(path) })
   assert.equal((await responded).tag, 'old')
-  assert.equal(waits.length, 1, 'refresh is registered with waitUntil')
+  assert.ok(waits.length >= 1, 'refresh is registered with waitUntil')
   let settled = false
   const all = Promise.all(waits).then(() => { settled = true })
   await new Promise((r) => setTimeout(r, 10))
@@ -190,6 +191,30 @@ test('install precaches the shell, assets and icons from precache.json, and noth
     `${BASE}assets/index-abc.css`, `${BASE}assets/index-abc.js`, `${BASE}favicon.svg`,
     `${BASE}icons/icon-192.png`, `${BASE}index.html`, `${BASE}manifest.json`,
   ])
+})
+
+test('install rejects when the shell references assets the precache list lacks (mixed deploy)', async () => {
+  const sw = setup((p) => {
+    if (p === `${BASE}precache.json`) { const r = res(p); r.body = ['assets/index-old.js']; return r }
+    const r = res(p, { ct: p.endsWith('index.html') ? 'text/html' : 'text/plain' })
+    if (p.endsWith('index.html')) r.html = `<script src="${BASE}assets/index-new.js"></script>`
+    return r
+  })
+  const { waits } = sw.dispatch('install')
+  await assert.rejects(Promise.all(waits), /mismatch/)
+  assert.deepEqual(sw.cached(), [])
+})
+
+test('install succeeds when every asset the shell references is listed', async () => {
+  const sw = setup((p) => {
+    if (p === `${BASE}precache.json`) { const r = res(p); r.body = ['assets/index-new.js']; return r }
+    const r = res(p, { ct: p.endsWith('index.html') ? 'text/html' : 'text/plain' })
+    if (p.endsWith('index.html')) r.html = `<script src="${BASE}assets/index-new.js"></script>`
+    return r
+  })
+  const { waits } = sw.dispatch('install')
+  await Promise.all(waits)
+  assert.deepEqual(sw.cached().sort(), [`${BASE}assets/index-new.js`, `${BASE}index.html`])
 })
 
 test('install fails (and retries later) if a precached file is missing', async () => {

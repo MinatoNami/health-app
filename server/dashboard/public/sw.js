@@ -62,14 +62,26 @@ self.addEventListener('install', (event) => {
   // and styles never pass through fetch(); precache.json (written by the build)
   // names them so a first visit is fully usable offline.
   event.waitUntil((async () => {
+    // Fetch the shell first and bind the list to it: during a deploy the HTML
+    // and precache.json can come from different builds, and activating with a
+    // shell whose entry assets are not cached would open blank offline.
+    const shellRes = await fetch(SHELL, { cache: 'reload' })
+    if (!storable(shellRes, SHELL)) throw new Error(`not cacheable: ${SHELL}`)
+    const html = await shellRes.clone().text()
     const list = await fetch(`${BASE}precache.json`, { cache: 'reload' }).then((r) => {
       if (!r.ok) throw new Error(`precache.json: ${r.status}`)
       return r.json()
     })
-    const keys = new Set([SHELL])
+    const keys = new Set()
     for (const f of list) {
       const key = keyFor(`${BASE}${f}`)
-      if (key) keys.add(key)
+      if (key && key !== SHELL) keys.add(key)
+    }
+    // Every asset the shell references must be in the list; otherwise the two
+    // are from different builds. Fail so the install is retried.
+    const refs = html.match(new RegExp(`${escapeRe(BASE)}assets/[A-Za-z0-9._-]+`, 'g')) || []
+    for (const ref of refs) {
+      if (!keys.has(ref)) throw new Error(`shell/precache mismatch: ${ref}`)
     }
     const cache = await caches.open(CACHE)
     await Promise.all([...keys].map(async (key) => {
@@ -77,6 +89,7 @@ self.addEventListener('install', (event) => {
       if (!storable(res, key)) throw new Error(`not cacheable: ${key}`)
       await cache.put(key, res)
     }))
+    await cache.put(SHELL, shellRes)
     await self.skipWaiting()
   })())
 })
